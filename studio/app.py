@@ -798,7 +798,7 @@ def lora_trigger_list(meta: dict, file_name: str = "") -> list[str]:
 
 
 def change_lora_triggers(name: str, word: str, *, remove: bool = False) -> dict:
-    """保存済み LoRA に、プロンプトへ入れる呼び方を1つ足す。重みのファイルは書き換えない。"""
+    """どの LoRA にも、プロンプトへ入れる呼び方を1つ足す。重みのファイルは書き換えない。"""
     text = clean_trigger_word(word)
     if not text or len(text) > 80 or any(char in text for char in "\r\n\\"):
         raise ValueError("呼び方は、1〜80文字で入力してください。")
@@ -809,22 +809,32 @@ def change_lora_triggers(name: str, word: str, *, remove: bool = False) -> dict:
         raise ValueError("LoRA が見つかりません。")
     header = read_safetensors_header(path)
     meta = header.get("__metadata__") if isinstance(header, dict) else None
-    if not isinstance(meta, dict) or (not meta.get("atelier_name") and not meta.get("atelier_trigger")):
-        raise ValueError("この画面で保存した LoRA だけ、呼び方を足せます。")
+    if not isinstance(meta, dict):
+        meta = {}
     learned = clean_trigger_word(str(meta.get("atelier_trigger") or ""))
+    catalog = LORA_CATALOG.get(path.name, {})
+    fixed = []
+    for item in catalog.get("triggers") or []:
+        word_text = clean_trigger_word(str(item or ""))
+        if word_text and word_text.lower() not in {entry.lower() for entry in fixed}:
+            fixed.append(word_text)
     with _trigger_extras_lock:
         all_extras = read_trigger_extras()
         current = lora_trigger_list(meta, path.name)
         extras = [item for item in current if item.lower() != learned.lower()]
+        known = {item.lower() for item in current}
+        known.update(item.lower() for item in fixed)
         key = text.lower()
         if remove:
             if learned and key == learned.lower():
                 raise ValueError("学習で覚えた呼び方は、ここからは外せません。")
+            if key in {item.lower() for item in fixed}:
+                raise ValueError("最初から入っている呼び方は、ここからは外せません。")
             if key not in {item.lower() for item in extras}:
                 raise ValueError("その呼び方は、この LoRA にありません。")
             extras = [item for item in extras if item.lower() != key]
         else:
-            if key in {item.lower() for item in current}:
+            if key in known:
                 raise ValueError("その呼び方は、すでにこの LoRA にあります。")
             if len(extras) >= 20:
                 raise ValueError("あとから足せる呼び方は20個までです。")
@@ -838,8 +848,13 @@ def change_lora_triggers(name: str, word: str, *, remove: bool = False) -> dict:
         except OSError as error:
             raise ValueError("呼び方を保存できませんでした。しばらくしてから、もう一度押してください。") from error
     _private_word_cache["at"] = 0
-    triggers = lora_trigger_list(meta, path.name)
-    return {"id": path.name, "trigger": triggers[0] if triggers else "", "triggers": triggers}
+    triggers = listed_lora_triggers(meta, path.name)
+    return {
+        "id": path.name,
+        "trigger": triggers[0] if triggers else "",
+        "triggers": triggers,
+        "extra_triggers": read_trigger_extras().get(path.name, []),
+    }
 
 
 def read_lora_names() -> dict[str, str]:
@@ -878,10 +893,6 @@ def set_lora_name(name: str, label: str) -> dict:
     path = model_file("loras", name)
     if path is None:
         raise ValueError("LoRA が見つかりません。")
-    header = read_safetensors_header(path)
-    meta = header.get("__metadata__") if isinstance(header, dict) else None
-    if not isinstance(meta, dict) or (not meta.get("atelier_name") and not meta.get("atelier_trigger")):
-        raise ValueError("この画面で保存した LoRA だけ、表示名を直せます。")
     with _lora_names_lock:
         names = read_lora_names()
         names[path.name] = text
@@ -1156,18 +1167,24 @@ def private_word_owners() -> dict[str, set[str]]:
             for text in outfit.get("triggers") or []:
                 if private_lora_token(str(text)):
                     add_private_word(owners, lora_id, str(text))
+    extras = read_trigger_extras()
     for folder in model_folders("loras"):
         if not folder.is_dir():
             continue
         for path in folder.glob("*.safetensors"):
-            if path.name in LORA_CATALOG:
-                continue
             header = read_safetensors_header(path)
             meta = header.get("__metadata__") if isinstance(header, dict) else None
-            if isinstance(meta, dict):
-                for text in lora_trigger_list(meta, path.name):
-                    if text == clean_trigger_word(str(meta.get("atelier_trigger") or "")) or private_lora_token(text):
-                        add_private_word(owners, path.name, text)
+            if not isinstance(meta, dict):
+                meta = {}
+            learned = clean_trigger_word(str(meta.get("atelier_trigger") or ""))
+            for text in extras.get(path.name, []):
+                if private_lora_token(text):
+                    add_private_word(owners, path.name, text)
+            if path.name in LORA_CATALOG:
+                continue
+            for text in lora_trigger_list(meta, path.name):
+                if text == learned or private_lora_token(text):
+                    add_private_word(owners, path.name, text)
     _private_word_cache["at"] = now
     _private_word_cache["owners"] = owners
     return owners
@@ -1395,6 +1412,14 @@ FLUX_DEFAULT_GUIDANCE = 3.5
 #   base 版: 20 ステップ、cfg 5.0、ネガティブあり
 FLUX2_DISTILLED = {"steps": 4, "cfg": 1.0}
 FLUX2_BASE = {"steps": 20, "cfg": 5.0}
+# SDXL の steps プリセット（エージェント / 画面で共用）。未指定時の既定だけ経路で異なる。
+SDXL_AGENT_STEPS = {8, 20, 28}
+SDXL_LIGHTNING_LORA = "sdxl_lightning_8step_lora.safetensors"
+SDXL_AGENT_SAMPLER = {
+    8: {"steps": 8, "cfg": 1.8, "sampler_name": "euler", "scheduler": "sgm_uniform"},
+    20: {"steps": 20, "cfg": 5.5, "sampler_name": "dpmpp_2m", "scheduler": "karras"},
+    28: {"steps": 28, "cfg": 5.5, "sampler_name": "euler_ancestral", "scheduler": "normal"},
+}
 # txt_in の入力幅から、組み合わせるテキストエンコーダーを決める（Klein 4B は Qwen3 4B、9B は Qwen3 8B）。
 FLUX2_TEXT_ENCODERS = {7680: "qwen_3_4b", 12288: "qwen_3_8b"}
 UNET_NAMES = {
@@ -1645,24 +1670,42 @@ def lora_fits(checkpoint_base: str, lora_base: str) -> bool:
     return checkpoint_base == lora_base
 
 
+def listed_lora_triggers(meta: dict, name: str) -> list[str]:
+    """カタログの呼び方の後ろに、画面から足した呼び方を続ける。"""
+    catalog = LORA_CATALOG.get(name, {})
+    triggers = []
+    seen: set[str] = set()
+    for item in catalog.get("triggers") or []:
+        text = clean_trigger_word(str(item or ""))
+        if not text or text.lower() in seen:
+            continue
+        seen.add(text.lower())
+        triggers.append(text)
+    for item in lora_trigger_list(meta, name):
+        if item.lower() in seen:
+            continue
+        seen.add(item.lower())
+        triggers.append(item)
+    return triggers
+
+
 def lora_listing(name: str) -> dict:
     """カタログに無い LoRA でも、学習時に保存した呼び方を画面へ出す。"""
     catalog = LORA_CATALOG.get(name, {})
     label = catalog.get("name") or Path(name).stem
-    triggers = list(catalog.get("triggers") or [])
     path = model_file("loras", name)
     header = read_safetensors_header(path) if path else None
     meta = header.get("__metadata__") if isinstance(header, dict) and isinstance(header.get("__metadata__"), dict) else {}
-    if not triggers:
-        triggers = lora_trigger_list(meta, name)
+    triggers = listed_lora_triggers(meta, name)
     if not catalog.get("name") and meta.get("atelier_name"):
         label = str(meta["atelier_name"])
     override = read_lora_names().get(name, "")
-    if override and not catalog.get("name"):
+    if override:
         label = override
     return {
         "name": label,
         "triggers": triggers,
+        "extra_triggers": read_trigger_extras().get(name, []),
         "shared": catalog.get("shared", []),
         "outfits": catalog.get("outfits", []),
     }
@@ -1925,6 +1968,21 @@ def flux_tuning(body: dict) -> dict:
     return {"steps": steps, "guidance": guidance}
 
 
+def sdxl_agent_tuning(body: dict, *, default_steps: int = 8) -> dict:
+    """SDXL の steps プリセット（8 / 20 / 28）。未指定時は default_steps（エージェント 8、画面 28）。"""
+    raw = body.get("steps")
+    if raw is None or raw == "":
+        steps = default_steps
+    else:
+        try:
+            steps = int(raw)
+        except (TypeError, ValueError) as error:
+            raise ValueError("steps は 8 / 20 / 28 のいずれかにしてください。") from error
+    if steps not in SDXL_AGENT_STEPS:
+        raise ValueError("steps は 8 / 20 / 28 のいずれかにしてください。")
+    return dict(SDXL_AGENT_SAMPLER[steps])
+
+
 def flux2_tuning(body: dict, entry: dict) -> dict:
     """FLUX.2 Klein の設定。既定は公式ワークフロー（蒸留版 4 ステップ / cfg 1、base 版 20 ステップ / cfg 5）。"""
     preset = FLUX2_DISTILLED if entry.get("distilled", True) else FLUX2_BASE
@@ -1948,7 +2006,7 @@ def flux2_tuning(body: dict, entry: dict) -> dict:
     }
 
 
-def generation_inputs(body: dict, mode: str, *, fill_negative: bool = False) -> dict:
+def generation_inputs(body: dict, mode: str, *, fill_negative: bool = False, for_muse: bool = False) -> dict:
     options = list_options()
     if not options["ready"]:
         raise ValueError("画像エンジンの準備がまだです。少し待ってからもう一度押してください。")
@@ -1967,6 +2025,9 @@ def generation_inputs(body: dict, mode: str, *, fill_negative: bool = False) -> 
     if checkpoint_base == "flux2":
         entry = next(item for item in options["checkpoints"] if item["id"] == checkpoint)
         tuning = flux2_tuning(body, entry)
+    # SDXL: 同じプリセット関数を共用。未指定はエージェント=8、画面=28（従来どおり）。
+    if checkpoint_base == "sdxl":
+        tuning = sdxl_agent_tuning(body, default_steps=8 if for_muse else 28)
 
     prompt = str(body.get("prompt") or "").strip()
     if not prompt:
@@ -1980,6 +2041,9 @@ def generation_inputs(body: dict, mode: str, *, fill_negative: bool = False) -> 
         negative = str(body.get("negative") or "").strip()[:4000]
     fitted = fitting_loras(chosen_loras, checkpoint_base, lora_bases)
     skipped = skipped_loras(chosen_loras, checkpoint_base, lora_bases)
+    # steps=8 のときだけ Lightning LoRA をチェックポイント直後（リクエスト LoRA より前）に載せる。
+    if checkpoint_base == "sdxl" and tuning.get("steps") == 8:
+        fitted = [(SDXL_LIGHTNING_LORA, 1.0)] + fitted
 
     if mode == "create":
         width, height = image_size(body)
@@ -2222,15 +2286,26 @@ def add_sampler(
             "inputs": {"samples": ["7", 0], "vae": vae_ref(graph)},
         }
         return
+    # SDXL 既定は従来どおり 28 / cfg 5.5 / euler_ancestral / normal。
+    # spec に steps 等があれば（エージェント / 画面のプリセット）ここで差し替える。
+    steps = 28
+    cfg = 5.5
+    sampler_name = "euler_ancestral"
+    scheduler = "normal"
+    if spec and spec.get("base") == "sdxl" and "steps" in spec:
+        steps = int(spec["steps"])
+        cfg = float(spec.get("cfg", 5.5))
+        sampler_name = str(spec.get("sampler_name") or sampler_name)
+        scheduler = str(spec.get("scheduler") or scheduler)
     graph["7"] = {
         "class_type": "KSampler",
         "inputs": {
             "model": model_ref,
             "seed": seed,
-            "steps": 28,
-            "cfg": 5.5,
-            "sampler_name": "euler_ancestral",
-            "scheduler": "normal",
+            "steps": steps,
+            "cfg": cfg,
+            "sampler_name": sampler_name,
+            "scheduler": scheduler,
             "positive": ["4", 0],
             "negative": ["5", 0],
             "latent_image": latent_ref,
@@ -2437,11 +2512,18 @@ def build_expand(spec: dict, prefix: str) -> dict:
     return graph
 
 
-def build_graph(body: dict, prefix: str = "studio", extras: dict | None = None, *, fill_negative: bool = False) -> tuple[dict, int, tuple[int, int]]:
+def build_graph(
+    body: dict,
+    prefix: str = "studio",
+    extras: dict | None = None,
+    *,
+    fill_negative: bool = False,
+    for_muse: bool = False,
+) -> tuple[dict, int, tuple[int, int]]:
     mode = str(body.get("mode") or "create")
     if mode not in {"create", "vary", "expand"}:
         raise ValueError("操作を確認してください。")
-    spec = generation_inputs(body, mode, fill_negative=fill_negative)
+    spec = generation_inputs(body, mode, fill_negative=fill_negative, for_muse=for_muse)
     if mode == "vary":
         graph = build_vary(spec, prefix)
     elif mode == "expand":
@@ -2458,7 +2540,58 @@ def build_graph(body: dict, prefix: str = "studio", extras: dict | None = None, 
         if spec.get("base") == "flux2":
             extras["steps"] = spec.get("steps")
             extras["cfg"] = spec.get("cfg")
+        # SDXL で spec に steps があるとき（エージェント / 画面）extras へ返す。
+        if spec.get("base") == "sdxl" and "steps" in spec:
+            extras["steps"] = spec["steps"]
     return graph, spec["seed"], (spec["out_width"], spec["out_height"])
+
+
+VIDEO_SIZES = {(832, 480), (480, 832), (640, 640)}
+VIDEO_LENGTHS = {49, 81, 121}
+VIDEO_NEGATIVE_DEFAULT = (
+    "low quality, blurry, static, deformed, deformed arms, extra limbs, extra fingers, "
+    "watermark, text, dark, noisy, face distortion, changing face"
+)
+
+
+def build_video_graph(body: dict, prefix: str = "studio") -> tuple[dict, int, tuple[int, int]]:
+    prompt = str(body.get("prompt") or "").strip()
+    if not prompt:
+        raise ValueError("描きたい内容を書いてください。")
+    negative = str(body.get("negative") or "").strip() or VIDEO_NEGATIVE_DEFAULT
+    try:
+        width = int(body.get("width"))
+        height = int(body.get("height"))
+        length = int(body.get("length"))
+    except (TypeError, ValueError) as error:
+        raise ValueError("動画の大きさを確認してください。") from error
+    if (width, height) not in VIDEO_SIZES:
+        raise ValueError("動画の大きさを確認してください。")
+    if length not in VIDEO_LENGTHS:
+        raise ValueError("動画の長さを確認してください。")
+    seed = body.get("seed")
+    if not isinstance(seed, int) or isinstance(seed, bool) or seed < 0:
+        seed = random.randrange(0, 2**31)
+    start_image = str(body.get("start_image") or "")
+    if start_image and (Path(start_image).name != start_image or not (COMFY_DIR / "input" / start_image).is_file()):
+        raise ValueError("元の画像が見つかりませんでした。もう一度選んでください。")
+    graph = {
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "wan2.2_ti2v_5B_fp16.safetensors", "weight_dtype": "default"}},
+        "2": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["1", 0], "shift": 8.0}},
+        "3": {"class_type": "CLIPLoader", "inputs": {"clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors", "type": "wan"}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["3", 0], "text": prompt}},
+        "5": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["3", 0], "text": negative}},
+        "6": {"class_type": "VAELoader", "inputs": {"vae_name": "wan2.2_vae.safetensors"}},
+        "7": {"class_type": "Wan22ImageToVideoLatent", "inputs": {"vae": ["6", 0], "width": width, "height": height, "length": length, "batch_size": 1}},
+        "8": {"class_type": "KSampler", "inputs": {"model": ["2", 0], "positive": ["4", 0], "negative": ["5", 0], "latent_image": ["7", 0], "seed": seed, "steps": 20, "cfg": 5.0, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0}},
+        "9": {"class_type": "VAEDecodeTiled", "inputs": {"samples": ["8", 0], "vae": ["6", 0], "tile_size": 512, "overlap": 64, "temporal_size": 32, "temporal_overlap": 8}},
+        "10": {"class_type": "CreateVideo", "inputs": {"images": ["9", 0], "fps": 24.0}},
+        "11": {"class_type": "SaveVideo", "inputs": {"video": ["10", 0], "filename_prefix": prefix + "_vid", "format": "auto"}},
+    }
+    if start_image:
+        graph["0"] = {"class_type": "LoadImage", "inputs": {"image": start_image}}
+        graph["7"]["inputs"]["start_image"] = ["0", 0]
+    return graph, seed, (width, height)
 
 
 def image_size(body: dict) -> tuple[int, int]:
@@ -2853,6 +2986,7 @@ def job_status(prompt_id: str) -> dict:
         finish_job(prompt_id)
         return {"state": "error", "message": message, "seed": known["seed"]}
     images = []
+    extra_videos = []
     for node in (item.get("outputs") or {}).values():
         for image in node.get("images") or []:
             filename = image.get("filename") or ""
@@ -2865,6 +2999,9 @@ def job_status(prompt_id: str) -> dict:
                     "type": image.get("type") or "output",
                 }
             )
+            if Path(filename).suffix.lower() in {".mp4", ".webm", ".mov", ".mkv"}:
+                extra_videos.append({"url": "/api/video-file?" + query, "filename": filename, "subfolder": image.get("subfolder") or ""})
+                continue
             folder = OUTPUT_DIR / (image.get("subfolder") or "")
             images.append({
                 "url": "/api/image?" + query,
@@ -2872,12 +3009,27 @@ def job_status(prompt_id: str) -> dict:
                 "subfolder": image.get("subfolder") or "",
                 "path": str(folder / filename),
             })
-    if not images and not status.get("completed"):
+    videos = []
+    for node in (item.get("outputs") or {}).values():
+        for video in node.get("videos") or []:
+            filename = video.get("filename") or ""
+            if not filename or Path(filename).name != filename:
+                continue
+            query = urllib.parse.urlencode(
+                {
+                    "filename": filename,
+                    "subfolder": video.get("subfolder") or "",
+                    "type": video.get("type") or "output",
+                }
+            )
+            videos.append({"url": "/api/video-file?" + query, "filename": filename, "subfolder": video.get("subfolder") or ""})
+    videos = videos + extra_videos
+    if not images and not videos and not status.get("completed"):
         return running_status(prompt_id, known)
     finish_job(prompt_id)
     folders = {image["subfolder"] for image in images}
     saved_dir = OUTPUT_DIR / folders.pop() if len(folders) == 1 else OUTPUT_DIR
-    return {"state": "done", "seed": known["seed"], "images": images, "output_dir": str(saved_dir)}
+    return {"state": "done", "seed": known["seed"], "images": images, "videos": videos, "output_dir": str(saved_dir)}
 
 
 class StudioHandler(BaseHTTPRequestHandler):
@@ -2958,6 +3110,9 @@ class StudioHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/image":
             self.send_image(urllib.parse.parse_qs(parsed.query))
+            return
+        if parsed.path == "/api/video-file":
+            self.send_video(urllib.parse.parse_qs(parsed.query))
             return
         if parsed.path == "/api/train/history":
             if not self.from_studio_get():
@@ -3376,6 +3531,28 @@ class StudioHandler(BaseHTTPRequestHandler):
             os.startfile(OUTPUT_DIR)
             self.send_json({"ok": True, "path": str(OUTPUT_DIR)})
             return
+        if path == "/api/video/upload":
+            form = self.read_train_image()
+            if form is None:
+                return
+            file = form.get("image")
+            if not isinstance(file, dict) or not file.get("data"):
+                self.send_json({"error": "画像が届きませんでした。"}, status=400)
+                return
+            ext = Path(str(file.get("filename") or "")).suffix.lower()
+            if ext not in {".png", ".jpg", ".jpeg", ".webp"}:
+                ext = ".png"
+            name = "vstart_" + secrets.token_hex(6) + ext
+            input_dir = COMFY_DIR / "input"
+            input_dir.mkdir(parents=True, exist_ok=True)
+            (input_dir / name).write_bytes(file["data"])
+            self.send_json({"name": name})
+            return
+        if path == "/api/video/generate":
+            body = self.read_json_object()
+            if body is not None:
+                self.begin_video_generation(body)
+            return
         if path == "/api/agent/generate":
             body = self.read_agent_json()
             if body is not None:
@@ -3400,7 +3577,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         try:
             prefix = "muse/studio" if for_muse else "studio"
             extras: dict = {}
-            graph, seed, size = build_graph(body, prefix, extras, fill_negative=for_muse)
+            graph, seed, size = build_graph(body, prefix, extras, fill_negative=for_muse, for_muse=for_muse)
             result = comfy_json("POST", "/prompt", {"prompt": graph, "client_id": CLIENT_ID})
         except ValueError as error:
             if token:
@@ -3424,6 +3601,36 @@ class StudioHandler(BaseHTTPRequestHandler):
         if for_muse:
             payload["status_url"] = f"/api/agent/jobs/{prompt_id}"
         self.send_json(payload)
+
+    def begin_video_generation(self, body: dict) -> None:
+        try:
+            token = reserve_studio_job()
+        except ValueError as error:
+            self.send_json({"error": str(error)}, status=400)
+            return
+        try:
+            start_comfy_if_needed()
+            for _ in range(60):
+                if comfy_is_up():
+                    break
+                time.sleep(2)
+            graph, seed, size = build_video_graph(body, "studio")
+            result = comfy_json("POST", "/prompt", {"prompt": graph, "client_id": CLIENT_ID})
+        except ValueError as error:
+            cancel_studio_job(token)
+            self.send_json({"error": str(error)}, status=400)
+            return
+        except RuntimeError as error:
+            cancel_studio_job(token)
+            self.send_json({"error": "動画生成を開始できませんでした。" + str(error)[:300]}, status=502)
+            return
+        prompt_id = result.get("prompt_id")
+        if not prompt_id or result.get("node_errors"):
+            cancel_studio_job(token)
+            self.send_json({"error": "ワークフローを開始できませんでした。"}, status=502)
+            return
+        remember_job(prompt_id, seed, "studio", token)
+        self.send_json({"prompt_id": prompt_id, "seed": seed, "width": size[0], "height": size[1]})
 
     def read_train_image(self) -> dict | None:
         if not self.from_studio_screen():
@@ -3471,6 +3678,32 @@ class StudioHandler(BaseHTTPRequestHandler):
         spec = dict(body)
         spec["checkpoint"] = str(checkpoint)
         self.send_json(train_api.start_training(spec))
+
+    def send_video(self, query: dict) -> None:
+        filename = (query.get("filename") or [""])[0]
+        if not filename or Path(filename).name != filename:
+            self.send_error(400)
+            return
+        params = urllib.parse.urlencode(
+            {
+                "filename": filename,
+                "subfolder": (query.get("subfolder") or [""])[0],
+                "type": (query.get("type") or ["output"])[0],
+            }
+        )
+        try:
+            with urllib.request.urlopen(f"{COMFY_URL}/view?{params}", timeout=30) as response:
+                data = response.read()
+                content_type = response.headers.get("Content-Type", "video/mp4")
+        except (OSError, urllib.error.URLError):
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
 
     def send_json(self, payload: dict, status: int = 200) -> None:
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")

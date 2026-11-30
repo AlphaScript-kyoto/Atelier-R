@@ -37,14 +37,17 @@ let selectedRatio = "9:16";
 let orientation = "portrait";
 let applyingNamedSize = false;
 let selectedCount = 1;
+let selectedSteps = 28;
 let ratioItems = [];
 let checkpointItems = [];
 let loraInfo = [];
 let selectedLoras = [];
 let appliedLoraNegativeKey = null;
 const MAX_LORAS = 5;
+const STEPS_CHOICES = [8, 20, 28];
 let reuseSeed = null;
 let outputFolder = "";
+const stepsBox = document.querySelector("#steps");
 
 // ---- ベースモデル（FLUX / SDXL / SD1.5 など）ごとの表示 ----
 const BASE_ORDER_FALLBACK = [
@@ -675,11 +678,138 @@ function renderLoraStack() {
         words,
       ));
     });
+    card.appendChild(loraTriggerEditor(item.id, name, info));
     loraStack.appendChild(card);
   });
   applyLoraNegative();
   renderPicker();
   paintTriggers();
+}
+
+function loraTriggerEditor(id, name, info) {
+  const details = document.createElement("details");
+  details.className = "lora-trigger-edit";
+  const summary = document.createElement("summary");
+  const extras = info && Array.isArray(info.extra_triggers) ? info.extra_triggers : [];
+  summary.textContent = extras.length ? `呼び方を登録（${extras.length}）` : "呼び方を登録";
+  const nameForm = document.createElement("form");
+  nameForm.className = "made-add";
+  const nameInput = document.createElement("input");
+  nameInput.type = "text";
+  nameInput.maxLength = 40;
+  nameInput.value = name || "";
+  nameInput.placeholder = "表示名";
+  nameInput.setAttribute("aria-label", "表示名");
+  const nameSave = document.createElement("button");
+  nameSave.type = "submit";
+  nameSave.textContent = "名前を保存";
+  nameForm.append(nameInput, nameSave);
+  nameForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const text = nameInput.value.trim();
+    if (!text) {
+      note.classList.add("is-error");
+      note.textContent = "表示名を入力してください。";
+      return;
+    }
+    nameSave.disabled = true;
+    note.classList.remove("is-error");
+    note.textContent = "表示名を保存しています...";
+    try {
+      const response = await fetch("/api/train/name", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, name: text }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "保存できませんでした。");
+      const target = loraById(id);
+      if (target) target.name = data.name || text;
+      renderLoraStack();
+      statusLine.classList.remove("error");
+      statusLine.textContent = `表示名を「${data.name || text}」にしました。`;
+    } catch (error) {
+      note.classList.add("is-error");
+      note.textContent = error.message;
+      nameSave.disabled = false;
+    }
+  });
+  const words = document.createElement("div");
+  words.className = "made-words";
+  const form = document.createElement("form");
+  form.className = "made-add";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.maxLength = 80;
+  input.placeholder = "足したい呼び方";
+  input.setAttribute("aria-label", `${name} に足す呼び方`);
+  const save = document.createElement("button");
+  save.type = "submit";
+  save.textContent = "登録";
+  const note = document.createElement("p");
+  note.className = "hint made-note";
+  note.textContent = "外から入れた LoRA にも使えます。登録した言葉は、この LoRA のボタンになります。ファイル自体は変わりません。";
+  const paint = (list) => {
+    words.replaceChildren();
+    summary.textContent = list.length ? `呼び方を登録（${list.length}）` : "呼び方を登録";
+    list.forEach((text) => {
+      const chip = document.createElement("span");
+      chip.className = "made-word";
+      const label = document.createElement("span");
+      label.textContent = text;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", `${text} を外す`);
+      remove.addEventListener("click", () => send(text, true));
+      chip.append(label, remove);
+      words.append(chip);
+    });
+  };
+  const send = async (word, remove) => {
+    const text = String(word || "").trim();
+    if (!text) {
+      note.classList.add("is-error");
+      note.textContent = "足したい呼び方を入力してください。";
+      return;
+    }
+    save.disabled = true;
+    note.classList.remove("is-error");
+    note.textContent = remove ? "外しています..." : "登録しています...";
+    try {
+      const response = await fetch("/api/train/trigger", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, word: text, remove: Boolean(remove) }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "保存できませんでした。");
+      const target = loraById(id);
+      if (target) {
+        target.triggers = data.triggers || [];
+        target.extra_triggers = data.extra_triggers || [];
+      }
+      if (!remove) input.value = "";
+      renderLoraStack();
+      paintTriggers();
+      statusLine.classList.remove("error");
+      statusLine.textContent = remove
+        ? `${name} から、その呼び方を外しました。`
+        : `${name} に呼び方を登録しました。上のボタンからプロンプトへ入れられます。`;
+    } catch (error) {
+      note.classList.add("is-error");
+      note.textContent = error.message;
+      save.disabled = false;
+    }
+  };
+  paint(extras);
+  form.append(input, save);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    send(input.value, false);
+  });
+  details.append(summary, nameForm, words, form, note);
+  return details;
 }
 
 function loraNegativeSection(id, name, saved) {
@@ -742,6 +872,20 @@ function choose(container, value, setter) {
     button.setAttribute("aria-pressed", String(button.dataset.value === value));
   });
   setter(value);
+}
+
+function selectSteps(value) {
+  const steps = Number(value);
+  if (!STEPS_CHOICES.includes(steps)) return;
+  if (!stepsBox) return;
+  choose(stepsBox, String(steps), () => { selectedSteps = steps; });
+}
+
+if (stepsBox) {
+  stepsBox.querySelectorAll(".choice").forEach((button) => {
+    button.addEventListener("click", () => selectSteps(button.dataset.value));
+  });
+  selectSteps(selectedSteps);
 }
 
 function isNoteSize(width, height) {
@@ -897,7 +1041,7 @@ async function loadOptions() {
   }
   if (data.output_dir) {
     outputFolder = data.output_dir;
-    outputDir.textContent = data.output_dir;
+    outputDir.textContent = "outputフォルダ";
   }
   renderExtraWords(data.extra_words);
   if (!data.ready) {
@@ -919,7 +1063,7 @@ async function loadOptions() {
       const option = document.createElement("option");
       option.value = item.id;
       option.textContent = item.name;
-      if (item.name === "Holy Mix") option.selected = true;
+      if (item.name === "AnimeMix v8") option.selected = true;
       optgroup.appendChild(option);
     });
     checkpointSelect.appendChild(optgroup);
@@ -928,8 +1072,8 @@ async function loadOptions() {
   renderCheckpointCurrent();
   loraInfo = data.loras.map((item) => ({ ...item, kind: "loras" }));
   selectedLoras = selectedLoras.filter((item) => data.loras.some((lora) => lora.id === item.id));
-  if (!selectedLoras.length && data.loras.some((item) => item.id === "olivia.safetensors")) {
-    selectedLoras = [{ id: "olivia.safetensors", strength: 1 }];
+  if (!selectedLoras.length && data.loras.some((item) => item.id === "olivia_v2_character_e07.safetensors")) {
+    selectedLoras = [{ id: "olivia_v2_character_e07.safetensors", strength: 0.8 }];
   }
   renderLoraStack();
   renderRatios(data.ratios);
@@ -963,6 +1107,7 @@ function currentSettings(seed) {
     width: Number(customWidth.value),
     height: Number(customHeight.value),
     count: selectedCount,
+    steps: selectedSteps,
     seed,
     created: new Date().toLocaleString("ja-JP"),
     base: currentCheckpointBase(),
@@ -1160,7 +1305,7 @@ function startJob(payload, settings) {
 
 async function sendJob(entry, payload) {
   try {
-    const response = await fetch("/api/generate", {
+    const response = await fetch(payload.mode === "video" ? "/api/video/generate" : "/api/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -1201,10 +1346,109 @@ async function sendJob(entry, payload) {
   }
 }
 
+let genMode = "image";
+const modeImageButton = document.querySelector("#mode-image");
+const modeVideoButton = document.querySelector("#mode-video");
+const videoSettingsPanel = document.querySelector("#video-settings");
+const genEyebrow = document.querySelector(".brand .eyebrow");
+const vsizeGroup = document.querySelector("#vsize");
+const vlengthGroup = document.querySelector("#vlength");
+function pickChoice(group, button) {
+  group.querySelectorAll(".choice").forEach((item) => item.setAttribute("aria-pressed", item === button ? "true" : "false"));
+}
+function chosenChoice(group) {
+  return group.querySelector('.choice[aria-pressed="true"]') || group.querySelector(".choice");
+}
+const vmodeGroup = document.querySelector("#vmode");
+const vstartBlock = document.querySelector("#vstart");
+const vstartFile = document.querySelector("#vstart-file");
+const vstartName = document.querySelector("#vstart-name");
+let videoStartName = "";
+pickChoiceInGroup(vmodeGroup);
+function pickChoiceInGroup(group) {
+  group.querySelectorAll(".choice").forEach((button) => {
+    button.addEventListener("click", () => {
+      pickChoice(group, button);
+      if (group === vmodeGroup) vstartBlock.hidden = button.dataset.value !== "i2v";
+    });
+  });
+}
+vstartFile.addEventListener("change", async () => {
+  const file = vstartFile.files && vstartFile.files[0];
+  if (!file) return;
+  vstartName.textContent = "画像を送っています…";
+  try {
+    const formData = new FormData();
+    formData.append("image", file);
+    const response = await fetch("/api/video/upload", { method: "POST", body: formData });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "画像を送れませんでした。");
+    videoStartName = data.name;
+    vstartName.textContent = `元の画像：${file.name}（この絵から動き出します）`;
+  } catch (error) {
+    videoStartName = "";
+    vstartName.textContent = "画像を選ぶと、その絵から動き出します。";
+    statusLine.classList.add("error");
+    statusLine.textContent = error.message;
+  }
+});
+[vsizeGroup, vlengthGroup].forEach((group) => {
+  group.querySelectorAll(".choice").forEach((button) => {
+    button.addEventListener("click", () => pickChoice(group, button));
+  });
+});
+function setMode(next) {
+  genMode = next;
+  const video = next === "video";
+  modeImageButton.setAttribute("aria-pressed", video ? "false" : "true");
+  modeVideoButton.setAttribute("aria-pressed", video ? "true" : "false");
+  document.querySelectorAll("[data-img-section]").forEach((el) => { el.hidden = video; });
+  videoSettingsPanel.hidden = !video;
+  if (genEyebrow) genEyebrow.textContent = video ? "WAN 2.2" : "SDXL";
+  promptBox.placeholder = video
+    ? "例: a small robot walking through a field of flowers, gentle camera movement, sunlight"
+    : "例: 1girl, solo, upper body, looking at viewer, soft smile, red dress, simple background";
+}
+modeImageButton.addEventListener("click", () => setMode("image"));
+modeVideoButton.addEventListener("click", () => setMode("video"));
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const seed = reuseSeed;
   reuseSeed = null;
+  if (genMode === "video") {
+    const sizeButton = chosenChoice(vsizeGroup);
+    const lengthButton = chosenChoice(vlengthGroup);
+    const fromImage = chosenChoice(vmodeGroup).dataset.value === "i2v";
+    if (fromImage && !videoStartName) {
+      statusLine.classList.add("error");
+      statusLine.textContent = "元の画像を選んでください。";
+      return;
+    }
+    const videoSettings = {
+      prompt: promptBox.value.trim(),
+      negative: negativeBox.value,
+      width: Number(sizeButton.dataset.w),
+      height: Number(sizeButton.dataset.h),
+      checkpointName: "Wan 2.2 TI2V 5B",
+      kindLabel: fromImage ? "画像から動画" : "テキストから動画",
+      seed: -1,
+    };
+    const started = startJob({
+      mode: "video",
+      prompt: videoSettings.prompt,
+      negative: videoSettings.negative,
+      width: videoSettings.width,
+      height: videoSettings.height,
+      length: Number(lengthButton.dataset.value),
+      seed,
+      ...(fromImage ? { start_image: videoStartName } : {}),
+    }, videoSettings);
+    if (!started) return;
+    promptBox.value = "";
+    paintTriggers();
+    return;
+  }
   const settings = currentSettings(seed);
   settings.kindLabel = "テキストから画像";
   const started = startJob({
@@ -1219,6 +1463,8 @@ form.addEventListener("submit", async (event) => {
     count: settings.count,
     seed,
     ...(settings.base === "flux" ? { guidance: settings.guidance } : {}),
+    // SDXL だけ steps を送る（FLUX 側の steps 解釈とぶつからないようにする）。
+    ...(settings.base === "sdxl" ? { steps: settings.steps } : {}),
   }, settings);
   if (!started) return;
   promptBox.value = "";
@@ -1274,7 +1520,7 @@ async function pollQueue() {
         if (entry.state === "cancelled") continue;
         entry.state = "done";
         entry.settings.seed = job.seed;
-        addSession(job.images || [], entry.settings);
+        addSession(job.images || [], entry.settings, job.videos || []);
         const left = unfinishedJobs().length;
         statusLine.classList.remove("error");
         statusLine.textContent = left
@@ -1324,7 +1570,22 @@ function createFigure(image, settings) {
   return figure;
 }
 
-function addSession(images, settings) {
+function createVideoFigure(video, settings) {
+  const figure = document.createElement("figure");
+  const player = document.createElement("video");
+  player.src = video.url;
+  player.controls = true;
+  player.loop = true;
+  player.muted = true;
+  player.playsInline = true;
+  player.preload = "metadata";
+  const caption = document.createElement("figcaption");
+  caption.textContent = `シード ${settings.seed}（動画・クリックで再生）`;
+  figure.append(player, caption);
+  return figure;
+}
+
+function addSession(images, settings, videos = []) {
   const section = document.createElement("section");
   section.className = "session";
   const head = document.createElement("div");
@@ -1347,8 +1608,9 @@ function addSession(images, settings) {
   head.append(copy, reuse);
   const row = document.createElement("div");
   row.className = "session-row";
-  row.style.setProperty("--count", String(Math.max(images.length, 1)));
+  row.style.setProperty("--count", String(Math.max(images.length + videos.length, 1)));
   images.forEach((image) => row.append(createFigure(image, settings)));
+  videos.forEach((video) => row.append(createVideoFigure(video, settings)));
   section.append(head, row);
   gallery.append(section);
   refreshSelectButton();
@@ -1461,12 +1723,18 @@ function showDetail() {
     fact("画像サイズ", `${settings.width}×${settings.height}`),
   ];
   if (settings.padLabel) facts.push(fact("足した幅", settings.padLabel));
+  const steps = STEPS_CHOICES.includes(Number(settings.steps)) ? Number(settings.steps) : 28;
+  const stepLook = {
+    8: { sampler: "Euler", cfg: "1.8" },
+    20: { sampler: "DPM++ 2M", cfg: "5.5" },
+    28: { sampler: "Euler a", cfg: "5.5" },
+  }[steps];
   const rows = [
     ...facts,
     fact("シード", String(settings.seed)),
-    fact("サンプラー", "Euler a"),
-    fact("ステップ", "28"),
-    fact("CFG", "5.5"),
+    fact("サンプラー", stepLook.sampler),
+    fact("ステップ", String(steps)),
+    fact("CFG", stepLook.cfg),
     fact("Clip Skip", "2"),
     fact("モデル", settings.checkpointName),
     fact("LoRA", settings.loras && settings.loras.length
@@ -1705,6 +1973,9 @@ function runFromDetail(mode) {
     source,
   };
   if (settings.guidance !== undefined && settings.guidance !== null) payload.guidance = settings.guidance;
+  if (settings.base === "sdxl" && STEPS_CHOICES.includes(Number(settings.steps))) {
+    payload.steps = Number(settings.steps);
+  }
   if (mode === "expand") payload.pad = Number(detailPad.value);
   startJob(payload, next);
 }
@@ -1830,6 +2101,7 @@ function applySettings(settings) {
   rememberNamedSize();
   countInput.value = String(settings.count || 1);
   clampCount();
+  selectSteps(STEPS_CHOICES.includes(Number(settings.steps)) ? Number(settings.steps) : 28);
   reuseSeed = settings.seed;
 }
 

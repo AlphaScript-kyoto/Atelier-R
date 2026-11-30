@@ -625,6 +625,23 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 #extra-word-note.is-error { color: #ffb4b4; }
 #extra-word-list { margin-top: 10px; }
 #negative-block { grid-column: 1 / -1; margin: 0; }
+.steps-block {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0;
+}
+.steps-block .label { margin: 0; }
+.steps-grid {
+  display: flex;
+  gap: 8px;
+}
+.steps-grid .choice {
+  min-width: 48px;
+  padding: 8px 12px;
+}
 .actions {
   grid-column: 2;
   grid-row: 1;
@@ -1125,9 +1142,10 @@ figcaption {
   #sheet-scroll { order: 2; }
   #extra-words { order: 3; }
   #negative-block { order: 4; }
-  .actions { order: 5; }
+  .steps-block { order: 5; }
+  .actions { order: 6; }
   .tile-actions { opacity: 1; }
-  .side, .sheet-head, #negative-block, #extra-words, .prompt-block label { display: none; }
+  .side, .sheet-head, #negative-block, #extra-words, .steps-block, .prompt-block label { display: none; }
   .prompt-block { flex: 1; min-width: 0; padding: 0; }
   #prompt { height: 44px; min-height: 44px; max-height: 44px; padding: 10px 12px; }
   .actions { gap: 8px; margin: 0; max-width: none; }
@@ -1212,6 +1230,11 @@ figcaption {
   body.sheet-open #extra-words { margin: 12px 0 0; }
   body.sheet-open #negative-block { margin: 12px 0; }
   body.sheet-open #prompt { height: auto; min-height: 96px; max-height: 30vh; }
+  body.sheet-open .steps-block {
+    display: flex;
+    width: 100%;
+    margin-top: 8px;
+  }
   body.sheet-open .actions {
     position: sticky;
     bottom: 0;
@@ -1850,7 +1873,20 @@ body.lora-page #lora-home-close { display: none; }
   font-weight: 700;
 }
 .made-triggers .made-words,
-.made-triggers .made-add { margin-top: 8px; }
+.made-triggers .made-add,
+.lora-trigger-edit .made-words,
+.lora-trigger-edit .made-add { margin-top: 8px; }
+.lora-trigger-edit {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #10131a;
+  padding: 8px 10px;
+}
+.lora-trigger-edit summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+}
 .task-list {
   display: grid;
   gap: 8px;
@@ -2246,3 +2282,13 @@ body.lora-watch #train-watch {
   #train .train-dataset { min-height: min-content; height: auto; overflow: visible; }
   body.lora-watch { height: auto; overflow: auto; }
 }
+
+/* 生成モード切替（画像／動画） */
+.mode-toggle { display: flex; gap: 8px; }
+.mode-toggle .choice { flex: 1; }
+.video-model-card { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid #3a4a75; border-radius: 10px; margin: 4px 0 14px; }
+.video-model-card strong { font-size: 1.05rem; }
+.video-model-card span { color: #8fa0c4; font-size: 0.82rem; }
+.session-row video { width: 100%; display: block; background: #000; }
+
+#vstart-file { margin: 4px 0 6px; max-width: 100%; }
