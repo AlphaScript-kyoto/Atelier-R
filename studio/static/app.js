@@ -2699,17 +2699,20 @@ function setupTraining() {
       save.textContent = "登録";
       const note = document.createElement("p");
       note.className = "hint made-note";
-      note.textContent = "入力した内容が、登録で1つの呼び方になります。学習で覚えた最初の言葉は残ります。";
+      note.textContent = item.mine
+        ? "入力した内容が、登録で1つの呼び方になります。学習で覚えた最初の言葉は残ります。"
+        : "外から入れた LoRA です。表示名と呼び方を、ここで登録できます。ファイル自体は消えません。";
       const paintWords = (list) => {
         words.replaceChildren();
         summaryText.textContent = list.length ? `呼び方（${list.length}）` : "呼び方";
-        list.forEach((text, index) => {
+        const removable = new Set((item.extra_triggers || []).map((text) => String(text).toLowerCase()));
+        list.forEach((text) => {
           const chip = document.createElement("span");
           chip.className = "made-word";
           const label = document.createElement("span");
           label.textContent = text;
           chip.append(label);
-          if (index > 0) {
+          if (removable.has(String(text).toLowerCase())) {
             const remove = document.createElement("button");
             remove.type = "button";
             remove.textContent = "×";
@@ -2734,6 +2737,7 @@ function setupTraining() {
           const saved = await trainPost("/api/train/trigger", { id: item.id, word: text, remove: Boolean(remove) });
           item.trigger = saved.trigger || item.trigger;
           item.triggers = saved.triggers || [];
+          item.extra_triggers = saved.extra_triggers || [];
           if (!remove) input.value = "";
           paintWords(item.triggers);
           note.classList.remove("is-error");
@@ -2844,7 +2848,7 @@ function setupTraining() {
           nameSave.disabled = false;
         }
       });
-      card.append(frame, title, removeLora, fold, note);
+      card.append(frame, title, ...(item.mine ? [removeLora] : []), fold, note);
       made.append(card);
     });
     if (!(data.loras || []).length) {

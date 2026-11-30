@@ -698,7 +698,7 @@ def lora_use_counts() -> dict[str, int]:
 
 
 def atelier_loras() -> list[dict]:
-    """この画面で学習して保存した LoRA だけを、使った枚数つきで返す。"""
+    """学習した LoRA と、外から入れた LoRA を、使った枚数つきで返す。"""
     counts = lora_use_counts()
     cards = read_cards()
     seen: set[str] = set()
@@ -716,19 +716,20 @@ def atelier_loras() -> list[dict]:
             meta = header.get("__metadata__") if isinstance(header, dict) else {}
             if not isinstance(meta, dict):
                 meta = {}
-            if not meta.get("atelier_name") and not meta.get("atelier_trigger"):
-                continue
-            triggers = lora_trigger_list(meta, path.name)
+            listing = lora_listing(path.name)
+            triggers = listing["triggers"]
             found.append({
                 "id": path.name,
-                "name": lora_display_name(path.name, meta),
+                "name": listing["name"],
                 "trigger": triggers[0] if triggers else "",
                 "triggers": triggers,
+                "extra_triggers": listing.get("extra_triggers") or [],
+                "mine": bool(meta.get("atelier_name") or meta.get("atelier_trigger")),
                 "uses": counts.get(path.name, 0),
                 **card_fields(cards, "loras", path.name),
                 **base_fields("loras", path.name),
             })
-    found.sort(key=lambda item: item["name"])
+    found.sort(key=lambda item: (not item["mine"], item["name"].lower()))
     return found
 
 
