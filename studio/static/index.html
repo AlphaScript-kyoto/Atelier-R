@@ -180,6 +180,15 @@
     <p id="status" class="status">準備を確認しています...</p>
     <p class="save-note">生成した画像は自動で <code id="output-dir"></code> に保存されます。<button id="open-folder" type="button">フォルダを開く</button></p>
     <section id="gallery" class="gallery" aria-live="polite"></section>
+    <div class="gallery-empty">
+      <p class="gallery-empty-title">まだ生成結果がありません</p>
+      <p class="hint">条件を決めて「生成する」を押すと、ここに結果が並びます。</p>
+    </div>
+    <section id="create-recent-wrap">
+      <h3 class="view-h">最近の作品</h3>
+      <div id="create-recent" class="works-grid mini"></div>
+      <p id="create-recent-note" class="hint"></p>
+    </section>
   </main>
   <dialog id="detail">
     <button id="detail-scrim" type="button" aria-label="閉じる"></button>
@@ -435,9 +444,15 @@
         <p class="hint">新着の作品、モデル、クリエイターへの入口です。</p>
         <div class="balance-bar"><span>スタミナ <b>∞</b></span><span>クレジット <b>∞</b></span></div>
       </header>
-      <label class="nsfw-toggle"><input type="checkbox" id="nsfw-blur-top" checked> NSFWをぼかす</label>
-      <p class="hint">ぼかしの判定は、生成プロンプトに含まれるキーワードによる目安です（プロンプトに現れない内容は判定できません）。</p>
-      <h3 class="view-h">おすすめ作品</h3>
+      <div class="feed-bar">
+        <div class="feed-tabs" role="group" aria-label="作品の並び替え">
+          <button type="button" class="feed-tab" data-feed="recommend" aria-pressed="true">おすすめ</button>
+          <button type="button" class="feed-tab" data-feed="new" aria-pressed="false">新着</button>
+          <button type="button" class="feed-tab" data-feed="popular" aria-pressed="false">人気</button>
+        </div>
+        <label class="nsfw-toggle"><input type="checkbox" id="nsfw-blur-top" checked> NSFWをぼかす</label>
+      </div>
+      <p class="hint feed-note">ぼかしの判定は、生成プロンプトに含まれるキーワードによる目安です（プロンプトに現れない内容は判定できません）。</p>
       <div id="top-works" class="works-grid"></div>
       <p id="top-works-note" class="hint"></p>
       <h3 class="view-h">サービス / AIアプリ</h3>
@@ -497,17 +512,24 @@
       </div>
       <div class="work-side">
         <button id="work-close" type="button" aria-label="閉じる">×</button>
-        <p id="work-creator" class="work-creator-line"></p>
-        <h2>生成条件</h2>
-        <dl id="work-facts"></dl>
+        <div class="work-author">
+          <span id="work-avatar" class="work-avatar" aria-hidden="true"></span>
+          <div class="work-author-texts">
+            <p id="work-creator" class="work-creator-line"></p>
+            <p id="work-date" class="work-date"></p>
+          </div>
+        </div>
+        <div id="work-stats" class="work-stats" aria-label="作品の数値"></div>
+        <button id="work-create" type="button">この設定で作る</button>
         <h3>プロンプト</h3>
-        <p id="work-prompt" class="work-text"></p>
+        <div class="work-box"><p id="work-prompt" class="work-text"></p></div>
+        <h3>生成パラメータ</h3>
+        <dl id="work-facts"></dl>
         <h3>避けたい内容</h3>
-        <p id="work-negative" class="work-text"></p>
+        <div class="work-box"><p id="work-negative" class="work-text"></p></div>
         <h3>作品フレーム</h3>
         <div id="work-frames" class="frame-choices"></div>
         <p id="work-frame-note" class="hint"></p>
-        <button id="work-create" type="button">この設定で作る</button>
         <p id="work-note" class="hint"></p>
       </div>
     </div>

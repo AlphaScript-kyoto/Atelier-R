@@ -3370,6 +3370,7 @@ function setupTraining() {
   }
   let topWorksCache = [];
   let creatorWorksCache = [];
+  let topFeedMode = "recommend";
   const PAGE = 30;
 
   function pseudo(seedText, base, spread) {
@@ -3418,6 +3419,7 @@ function setupTraining() {
       q("#lora-home").removeAttribute("open");
     }
     if (name === "top") { topLoaded = false; loadTop().catch((error) => { q("#top-works-note").textContent = error.message; }); }
+    if (name === "create") loadCreateRecent();
     if (name === "models") loadModels().catch((error) => { q("#models-note").textContent = error.message; });
     if (name === "creator") loadCreator().catch((error) => { q("#creator-works-note").textContent = error.message; });
     const sel = name === "top" ? "#view-top" : name === "models" ? "#view-models" : name === "creator" ? "#view-creator" : "";
@@ -3473,9 +3475,17 @@ function setupTraining() {
       if (box) box.checked = blurNsfw;
     });
   }
+  function paintTopWorks() {
+    const box = q("#top-works");
+    if (!box) return;
+    const items = [...topWorksCache];
+    if (topFeedMode === "new") items.sort((a, b) => (b.created || 0) - (a.created || 0));
+    if (topFeedMode === "popular") items.sort((a, b) => pseudo(b.filename + "like", 40, 900) - pseudo(a.filename + "like", 40, 900));
+    fillWorks(box, items);
+  }
   function refreshWorkGrids() {
     const topBox = q("#top-works");
-    if (topBox && topWorksCache.length) fillWorks(topBox, topWorksCache);
+    if (topBox && topWorksCache.length) paintTopWorks();
     const creatorBox = q("#creator-works");
     if (creatorBox && creatorWorksCache.length) fillWorks(creatorBox, creatorWorksCache);
   }
@@ -3720,6 +3730,18 @@ function setupTraining() {
   }
 
   /* ---- 作品グリッドと詳細 ---- */
+  const CREATOR_SHORT = { olivia: "オリヴィア", eleanor: "エレノア", sophia: "ソフィア" };
+  const CREATOR_DOT = { olivia: "#e7c66a", eleanor: "#5aa2ff", sophia: "#5fd68a" };
+  function workCreatorOf(work) {
+    const loras = work.loras || [];
+    for (const creator of CREATORS) {
+      if (creator.avatarLora && loras.includes(creator.avatarLora)) return creator;
+    }
+    for (const creator of CREATORS) {
+      if (loras.some((id) => String(id).toLowerCase().startsWith(creator.key))) return creator;
+    }
+    return null;
+  }
   function workCard(work) {
     const card = el("button", "work-card");
     card.type = "button";
@@ -3735,9 +3757,20 @@ function setupTraining() {
       clip.append(el("span", "nsfw-label", "NSFW"));
     }
     wrap.append(clip);
-    const title = el("span", "work-title", work.prompt ? work.prompt.slice(0, 60) : work.filename);
-    const meta = el("span", "work-meta", `♥ ${fmt(pseudo(work.filename + "like", 40, 900))}　★ ${fmt(pseudo(work.filename + "fav", 5, 300))}`);
-    card.append(wrap, title, meta);
+    const tags = (work.prompt || "").split(",").map((s) => s.trim()).filter(Boolean);
+    const titleText = tags.length ? tags.slice(0, 3).join(", ") + (tags.length > 3 ? " …" : "") : work.filename;
+    const info = el("span", "work-info");
+    const title = el("span", "work-title", titleText);
+    const byline = el("span", "work-byline");
+    const who = workCreatorOf(work);
+    const author = el("span", "work-author-line");
+    const dot = el("span", "work-author-dot");
+    dot.style.background = who ? (CREATOR_DOT[who.key] || "#38bdf8") : "#64748b";
+    author.append(dot, el("span", "", who ? (CREATOR_SHORT[who.key] || who.name) : "Atelier R"));
+    const meta = el("span", "work-meta", `♥ ${fmt(pseudo(work.filename + "like", 40, 900))} ★ ${fmt(pseudo(work.filename + "fav", 5, 300))}`);
+    byline.append(author, meta);
+    info.append(title, byline);
+    card.append(wrap, info);
     card.addEventListener("click", () => {
       if (isBlurred(work)) {
         revealedWorks.add(work.filename);
@@ -3772,6 +3805,28 @@ function setupTraining() {
         return c ? `${c.name} ${c.handle}` : key;
       });
       q("#work-creator").textContent = names.length ? names.join(" / ") : "Atelier R";
+      const authorInfo = CREATORS.find((entry) => entry.key === (d.creators || [])[0]);
+      const avatar = q("#work-avatar");
+      if (authorInfo && authorInfo.avatar) {
+        avatar.style.backgroundImage = `url("${authorInfo.avatar}")`;
+        avatar.textContent = "";
+      } else {
+        avatar.style.backgroundImage = "";
+        avatar.textContent = authorInfo ? authorInfo.name.slice(0, 1) : "A";
+      }
+      q("#work-date").textContent = d.created
+        ? new Date(d.created * 1000).toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric" })
+        : "";
+      const statItem = (icon, label, value) => {
+        const item = el("span", "work-stat");
+        item.append(el("b", "", `${icon} ${value}`), el("span", "", label));
+        return item;
+      };
+      q("#work-stats").replaceChildren(
+        statItem("♥", "いいね", fmt(pseudo(d.filename + "like", 40, 900))),
+        statItem("★", "お気に入り", fmt(pseudo(d.filename + "fav", 5, 300))),
+        statItem("◉", "閲覧", fmt(pseudo(d.filename + "view", 800, 9000)))
+      );
       const ckpt = checkpointItems.find((item) => item.id === d.checkpoint);
       const facts = q("#work-facts");
       facts.replaceChildren(
@@ -3841,6 +3896,24 @@ function setupTraining() {
     statusLine.classList.remove("error");
     statusLine.textContent = "作品の設定を読み込みました。「生成する」で同じ条件から作れます。";
   });
+
+  /* ---- 生成画面の「最近の作品」 ---- */
+  let createRecentLoaded = false;
+  async function loadCreateRecent() {
+    if (createRecentLoaded) return;
+    createRecentLoaded = true;
+    const box = q("#create-recent");
+    if (!box) return;
+    try {
+      const data = await api("/api/creator/works?limit=8");
+      fillWorks(box, data.works || []);
+      q("#create-recent-note").textContent = data.building && !(data.works || []).length
+        ? "作品を読み込んでいます。少し待ってから開き直してください。"
+        : "";
+    } catch (error) {
+      q("#create-recent-note").textContent = error.message;
+    }
+  }
 
   /* ---- モデルカード ---- */
   function loadModelsData() {
@@ -4064,7 +4137,7 @@ function setupTraining() {
     try {
       const data = await api("/api/creator/works?limit=18");
       topWorksCache = data.works || [];
-      fillWorks(worksBox, topWorksCache);
+      paintTopWorks();
       q("#top-works-note").textContent = data.building && !(data.works || []).length
         ? "作品を読み込んでいます。少し待ってから開き直してください。"
         : "";
@@ -4270,6 +4343,13 @@ function setupTraining() {
       }
     });
   }
+  document.querySelectorAll(".feed-tab").forEach((button) => {
+    button.addEventListener("click", () => {
+      topFeedMode = button.dataset.feed || "recommend";
+      document.querySelectorAll(".feed-tab").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+      paintTopWorks();
+    });
+  });
   ["#nsfw-blur-top", "#nsfw-blur-creator"].forEach((sel) => {
     const box = q(sel);
     if (box) box.addEventListener("change", () => setBlurNsfw(box.checked));

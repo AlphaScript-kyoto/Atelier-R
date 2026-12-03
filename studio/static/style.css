@@ -2873,3 +2873,233 @@ input:not([type="checkbox"]):not([type="radio"]):focus {
 /* ---- Visual Polish 追補: 残っていた紫系リンク/バッジを青系へ ---- */
 .switch-model, #lora-add, #train-close, #picker-close, .trigger-all { color: #7cc4ff; }
 .base-sdxl { background: #2563eb; }
+
+/* ============================================================
+   Visual Polish 2 (2026-12-03): 画面構造を SeaArt 本家へ寄せる
+   ============================================================ */
+
+/* ---- ページ幅を広げ、フィードの密度を上げる ---- */
+.page-inner { max-width: 1440px; }
+
+/* ---- トップ: フィードタブ＋並び替え ---- */
+.feed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 20px 0 4px;
+}
+.feed-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid rgba(110, 150, 235, .18);
+  border-radius: 999px;
+  background: rgba(13, 24, 52, .72);
+}
+.feed-tab {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  padding: 8px 18px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color .15s ease, background .15s ease;
+}
+.feed-tab:hover { color: #ffffff; }
+.feed-tab[aria-pressed="true"] {
+  background: linear-gradient(135deg, #2563eb, #38bdf8);
+  color: #ffffff;
+  box-shadow: 0 6px 16px rgba(37, 99, 235, .35);
+}
+.feed-note { margin: 2px 0 12px; font-size: 11.5px; opacity: .75; }
+.feed-bar .nsfw-toggle { margin: 0; }
+
+/* ---- 作品グリッド: 密度とカード下情報 ---- */
+.works-grid { columns: 5 208px; column-gap: 14px; }
+.work-card { margin-bottom: 14px; }
+.work-info { display: block; padding: 9px 11px 10px; }
+.work-title {
+  padding: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.work-byline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+.work-author-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #b9c8e8;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.work-author-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  flex: none;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .28), 0 1px 4px rgba(0, 0, 0, .4);
+}
+.work-meta { padding: 0; white-space: nowrap; }
+
+/* ---- フレーム適用カード: 枠を太く・光らせる ---- */
+.work-thumb-wrap.wf { padding: 6px; border-radius: 13px; }
+.work-thumb-wrap.wf .thumb-clip { border-radius: 9px; }
+.work-card:has(.work-thumb-wrap.wf) { border-color: rgba(125, 211, 252, .4); }
+
+/* ---- 作品詳細: 右寄せドロワー＋作者ヘッダー＋数値 ---- */
+.work-layout {
+  justify-self: end;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  width: min(1240px, calc(100vw - 48px));
+  height: calc(100dvh - 48px);
+  border-radius: 20px;
+  animation: drawer-in .28s cubic-bezier(.2, .8, .25, 1);
+}
+@keyframes drawer-in {
+  from { transform: translateX(36px); opacity: .35; }
+  to { transform: none; opacity: 1; }
+}
+.work-stage { background: radial-gradient(120% 90% at 50% 0%, #0a1730 0%, #050b1d 58%); }
+.work-stage .detail-frame { filter: drop-shadow(0 18px 44px rgba(0, 0, 0, .5)); }
+.work-side {
+  padding: 20px 20px 26px;
+  background: linear-gradient(180deg, #0e1c3d, #0b1730);
+}
+.work-author { display: flex; align-items: center; gap: 12px; margin: 2px 38px 14px 0; }
+.work-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background-color: #1d3f7d;
+  background-position: center;
+  background-size: cover;
+  border: 2px solid rgba(216, 180, 90, .75);
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 17px;
+  color: #ffe9a8;
+  flex: none;
+}
+.work-creator-line { margin: 0; font-size: 14.5px; color: #eaf2ff; }
+.work-date { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+.work-stats { display: flex; gap: 8px; margin: 0 0 14px; }
+.work-stat {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 8px 4px;
+  border: 1px solid rgba(110, 150, 235, .18);
+  border-radius: 12px;
+  background: rgba(21, 38, 74, .5);
+}
+.work-stat b { font-size: 14.5px; }
+.work-stat span { font-size: 11px; color: var(--muted); }
+#work-create { margin: 0 0 4px; padding: 13px; font-size: 14.5px; border-radius: 999px; }
+.work-box {
+  border: 1px solid rgba(110, 150, 235, .16);
+  background: rgba(10, 20, 44, .55);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.work-box .work-text { margin: 0; }
+#work-facts {
+  background: rgba(10, 20, 44, .55);
+  border: 1px solid rgba(110, 150, 235, .16);
+  border-radius: 12px;
+  padding: 4px 12px;
+}
+#work-facts .fact-row:last-child { border-bottom: 0; }
+
+/* ---- クリエイター: 統計を連結した1枚パネルに ---- */
+.stats-row {
+  gap: 0;
+  padding: 6px;
+  border: 1px solid rgba(110, 150, 235, .18);
+  border-radius: 16px;
+  background: linear-gradient(180deg, #14264c, #101f42);
+  box-shadow: 0 8px 22px rgba(1, 4, 12, .35);
+}
+.stat { background: transparent; border: 0; box-shadow: none; border-radius: 10px; }
+.stat + .stat { border-left: 1px solid rgba(110, 150, 235, .14); }
+.creator-cover::after {
+  height: 62%;
+  background: linear-gradient(180deg, transparent, rgba(7, 15, 39, .88));
+}
+#creator-tabs .chip { padding: 10px 18px; font-size: 13.5px; }
+#creator-switch .chip { padding: 9px 16px; }
+
+/* ---- 生成画面: 空状態と最近の作品 ---- */
+.gallery-empty {
+  border: 1.5px dashed rgba(110, 150, 235, .35);
+  border-radius: 16px;
+  padding: 34px 22px;
+  text-align: center;
+  background: rgba(13, 24, 52, .4);
+  margin-top: 14px;
+}
+#gallery:not(:empty) ~ .gallery-empty { display: none; }
+.gallery-empty-title { font-size: 15px; font-weight: 800; margin: 0 0 6px; }
+.gallery-empty .hint { margin: 0; }
+#create-recent-wrap { margin-top: 32px; }
+.works-grid.mini { columns: 4 190px; }
+
+/* ============================================================
+   Visual Polish 2: スマホ幅（約390px）の確認・修正
+   ============================================================ */
+@media (max-width: 800px) {
+  .page-view { padding: 70px 12px 44px; }
+  .page-head .hint { flex-basis: 100%; order: 3; }
+  .works-grid, .works-grid.mini { columns: 2 148px; column-gap: 10px; }
+  .work-card { margin-bottom: 10px; border-radius: 12px; }
+  .work-info { padding: 7px 8px 8px; }
+  .work-title { font-size: 11.5px; }
+  .work-byline { margin-top: 4px; }
+  .work-author-line { font-size: 11px; }
+  .work-author-dot { width: 13px; height: 13px; }
+  .work-meta { font-size: 11px; }
+  .models-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .model-body { padding: 8px 9px 10px; gap: 3px; }
+  .model-name { font-size: 12px; }
+  .model-desc { font-size: 11px; }
+  .apps-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .feed-bar { margin-top: 12px; }
+  .feed-tabs { max-width: 100%; overflow-x: auto; }
+  .feed-tab { padding: 7px 14px; font-size: 12.5px; white-space: nowrap; }
+  .creator-name { font-size: 19px; }
+  .creator-main { margin-top: -34px; }
+  .creator-avatar { width: 76px; height: 76px; }
+  .creator-texts { padding-top: 40px; }
+  .stats-row { padding: 4px; }
+  .stat { min-width: 0; flex: 1 1 28%; padding: 7px 10px; }
+  .stat b { font-size: 15.5px; }
+  .work-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 52%) auto;
+    width: calc(100vw - 16px);
+    height: calc(100dvh - 16px);
+    border-radius: 16px;
+  }
+  .work-side { padding: 14px 14px 20px; }
+  .work-stats { gap: 6px; }
+  .work-author { margin-right: 34px; }
+  dialog[open] { padding: 8px; }
+}
