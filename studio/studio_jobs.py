@@ -70,7 +70,13 @@ def reconcile_studio_jobs() -> None:
         except RuntimeError:
             continue
         if history.get(prompt_id):
-            finish_job(prompt_id)
+            # 後処理（顔リファイン等）が残っているジョブは、job_status に決着を任せる。
+            with _refine_lock:
+                has_refine = prompt_id in _refine_jobs
+            if has_refine:
+                job_status(prompt_id)
+            else:
+                finish_job(prompt_id)
 
 
 def reserve_studio_job() -> str:
@@ -463,7 +469,19 @@ def job_list() -> dict:
                 result.append(entry)
                 continue
             if status.get("completed"):
-                finish_job(prompt_id)
+                # 後処理が残っている間は、job_status の進捗（顔を整えています等）を出す。
+                with _refine_lock:
+                    has_refine = prompt_id in _refine_jobs
+                if not has_refine:
+                    finish_job(prompt_id)
+                    continue
+                detail = job_status(prompt_id)
+                if detail["state"] == "running":
+                    entry.update({"state": "running", "stage": detail.get("stage", "準備しています"), "value": detail.get("value", 0), "max": detail.get("max", 0)})
+                    result.append(entry)
+                elif detail["state"] == "error":
+                    entry.update({"state": "error", "message": detail.get("message", "生成に失敗しました。")})
+                    result.append(entry)
                 continue
             entry.update({"state": "running", "stage": "準備しています", "value": 0, "max": 0})
         result.append(entry)

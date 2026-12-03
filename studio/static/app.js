@@ -11,6 +11,25 @@ const promptBox = document.querySelector("#prompt");
 const negativeBox = document.querySelector("#negative");
 const DEFAULT_NEGATIVE = "worst quality, low quality, bad anatomy, bad hands, missing fingers, extra digits, text, watermark, blurry, empty eyes, dull eyes, flat color";
 negativeBox.value = DEFAULT_NEGATIVE;
+const faceRefineToggle = document.querySelector("#face-refine");
+const colorGradeToggle = document.querySelector("#color-grade-v4");
+// 高級設定のスイッチは前回の状態を覚える（顔リファインは既定ON、色グレーディング V4 は既定OFF）。
+let faceRefineOn = (() => { try { return localStorage.getItem("atelier.faceRefine") !== "0"; } catch (e) { return true; } })();
+let colorGradeOn = (() => { try { return localStorage.getItem("atelier.colorGradeV4") === "1"; } catch (e) { return false; } })();
+if (faceRefineToggle) {
+  faceRefineToggle.checked = faceRefineOn;
+  faceRefineToggle.addEventListener("change", () => {
+    faceRefineOn = faceRefineToggle.checked;
+    try { localStorage.setItem("atelier.faceRefine", faceRefineOn ? "1" : "0"); } catch (e) { /* 保存できなくても切り替えは効く */ }
+  });
+}
+if (colorGradeToggle) {
+  colorGradeToggle.checked = colorGradeOn;
+  colorGradeToggle.addEventListener("change", () => {
+    colorGradeOn = colorGradeToggle.checked;
+    try { localStorage.setItem("atelier.colorGradeV4", colorGradeOn ? "1" : "0"); } catch (e) { /* 保存できなくても切り替えは効く */ }
+  });
+}
 const generateButton = document.querySelector("#generate");
 const randomButton = document.querySelector("#random-prompt");
 const gallery = document.querySelector("#gallery");
@@ -1698,6 +1717,9 @@ form.addEventListener("submit", async (event) => {
     ...(settings.base === "flux" ? { guidance: settings.guidance } : {}),
     // SDXL だけ steps を送る（FLUX 側の steps 解釈とぶつからないようにする）。
     ...(settings.base === "sdxl" ? { steps: settings.steps } : {}),
+    // 高級設定の後処理（サーバー側で create のときだけ効く）。
+    ...(faceRefineOn ? { face_refine: true } : {}),
+    ...(colorGradeOn ? { color_grade: "v4" } : {}),
   }, settings);
   if (!started) return;
   promptBox.value = "";

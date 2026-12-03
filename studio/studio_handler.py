@@ -748,7 +748,8 @@ class StudioHandler(BaseHTTPRequestHandler):
         if color_grade != "v4":
             color_grade = None
         want_refine = bool(face_refine) and spec is not None
-        if for_muse and (want_refine or color_grade) and str(body.get("mode") or "create") == "create":
+        # 顔リファイン／色グレーディングは、エージェント経路と画面経路で共通に受ける。
+        if (want_refine or color_grade) and str(body.get("mode") or "create") == "create":
             with _refine_lock:
                 _refine_jobs[prompt_id] = {
                     "spec": spec,

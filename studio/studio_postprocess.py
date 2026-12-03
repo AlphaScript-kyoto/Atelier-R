@@ -29,6 +29,9 @@ from pathlib import Path
 import studio_generate
 from studio_core import CLIENT_ID, COLOR_GRADE_V4_ANCHORS, COLOR_GRADE_V4_FEATHER, COLOR_GRADE_V4_HUE_HIGH, COLOR_GRADE_V4_HUE_LOW, COLOR_GRADE_V4_OTHER_SCALE, FACE_DETECT_MODEL_PATH, FACE_DETECT_THRESHOLD, FACE_REFINE_DENOISE, FACE_REFINE_EYE_SUFFIX, FACE_REFINE_TARGET_SIDE, OUTPUT_DIR, _face_session_lock, _refine_jobs, _refine_lock, comfy_json
 
+# 顔検出セッションのキャッシュ（このモジュール内でのみ使う。分割前は同一ファイル内の変数だった）。
+_face_session = None
+
 
 def _face_detect_session():
     global _face_session

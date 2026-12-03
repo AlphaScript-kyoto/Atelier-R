@@ -2535,8 +2535,9 @@ body[data-view="lora"] #lora-home-scrim, body[data-view="lora"] #lora-home-close
 .work-thumb-wrap.wf { border-radius: 4px; }
 .nsfw-hide img { filter: blur(18px) saturate(.65); transform: scale(1.12); }
 .nsfw-label { position: absolute; top: 8px; right: 8px; padding: 3px 9px; border-radius: 999px; background: rgba(170, 40, 60, .92); color: #ffffff; font-size: 11px; font-weight: 800; z-index: 2; }
-.nsfw-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; cursor: pointer; margin: 4px 0 2px; }
-.nsfw-toggle input { width: 16px; height: 16px; accent-color: #2563eb; }
+.nsfw-toggle, .pp-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; cursor: pointer; margin: 4px 0 2px; }
+.nsfw-toggle input, .pp-toggle input { width: 16px; height: 16px; accent-color: #2563eb; }
+.pp-toggle { margin-right: 8px; }
 
 @property --ang { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
 .wf-aurora { background: conic-gradient(from var(--ang), #0ea5e9, #2563eb, #7dd3fc, #14b8a6, #2563eb, #0ea5e9); animation: wf-rot 5s linear infinite; box-shadow: 0 0 16px rgba(56, 189, 248, .45); }
@@ -2826,13 +2827,13 @@ input:not([type="checkbox"]):not([type="radio"]):focus {
   border-color: rgba(110, 150, 235, .22);
 }
 .balance-bar b { color: #f5c86b; }
-.nsfw-toggle {
+.nsfw-toggle, .pp-toggle {
   background: rgba(21, 38, 74, .55);
   border: 1px solid rgba(110, 150, 235, .22);
   border-radius: 999px;
   padding: 7px 14px;
 }
-.nsfw-toggle input { accent-color: #38bdf8; }
+.nsfw-toggle input, .pp-toggle input { accent-color: #38bdf8; }
 
 /* ---- クリエイターヘッダー ---- */
 .creator-cover {
