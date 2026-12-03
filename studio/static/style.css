@@ -3755,3 +3755,93 @@ body.viewer-open { overflow: hidden; }
 .task-main .task-chips { margin-left: auto; flex: 0 0 auto; justify-content: flex-end; }
 .task-head .task-chips { margin-left: auto; flex: 0 0 auto; justify-content: flex-end; }
 .task-sub .task-meta { margin: 0; }
+
+/* ---- 生成フィード調整（2026-12-03 feedfix: 本家実測に合わせる） ---- */
+/* フィード（main）のスクロールバーは見せない（本家式） */
+main { scrollbar-width: none; }
+main::-webkit-scrollbar { display: none; }
+/* 設定パネル（.side）は細い暗色カスタムバー（約7px・常時うっすら） */
+.side { scrollbar-width: thin; scrollbar-color: rgba(125, 155, 220, .35) transparent; }
+.side::-webkit-scrollbar { width: 7px; }
+.side::-webkit-scrollbar-thumb { background: rgba(125, 155, 220, .35); border-radius: 999px; }
+.side::-webkit-scrollbar-track { background: transparent; }
+/* フィード列は最大幅 1300px・左寄せ（本家式）。余った幅は右の余白になる */
+.create-feed-bar, #feed-note, #gallery.feed, #feed-active { max-width: 1300px; }
+#feed-more { margin-left: 0; margin-right: 0; }
+/* サムネイルはフィード幅に応じて拡縮し、4枚で1行を埋める。1枚のときは1枚分 */
+.task-thumbs figure { width: auto; flex: 0 1 calc((100% - 24px) / 4); max-width: calc((100% - 24px) / 4); }
+/* NSFW 切替（目のアイコン、ツールバー右端）。斜線＝ぼかし中 */
+.nsfw-eye {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 1px solid rgba(110, 150, 235, .3);
+  background: rgba(20, 34, 68, .8);
+  color: var(--text);
+  cursor: pointer;
+}
+.nsfw-eye svg { width: 21px; height: 21px; }
+.nsfw-eye:hover { border-color: rgba(56, 189, 248, .7); color: #ffffff; }
+.nsfw-eye .eye-slash { display: none; }
+.nsfw-eye.is-blur .eye-slash { display: block; }
+/* 表示中の NSFW サムネイル用、赤い警告三角（左上） */
+.nsfw-tri {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 0;
+  height: 0;
+  border-left: 9px solid transparent;
+  border-right: 9px solid transparent;
+  border-bottom: 16px solid #e5484d;
+  z-index: 2;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .45));
+}
+.nsfw-tri::after {
+  content: "!";
+  position: absolute;
+  left: -3px;
+  top: 5px;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1;
+  color: #ffffff;
+}
+/* 最下部へ戻る「▼」（上にスクロールしている間だけ右下に浮かぶ） */
+.feed-bottom-btn {
+  position: fixed;
+  right: 26px;
+  bottom: 26px;
+  z-index: 40;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgba(125, 180, 250, .5);
+  background: linear-gradient(135deg, #2563eb, #38bdf8);
+  color: #ffffff;
+  font-size: 15px;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(10, 20, 50, .5);
+}
+.feed-bottom-btn:hover { filter: brightness(1.12); }
+/* 切替トースト（画面下部中央） */
+.app-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 30px;
+  transform: translateX(-50%);
+  z-index: 300;
+  background: rgba(8, 14, 32, .94);
+  border: 1px solid rgba(110, 150, 235, .4);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 10px 20px;
+  border-radius: 999px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .45);
+}

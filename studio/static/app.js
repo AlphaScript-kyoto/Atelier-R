@@ -1206,6 +1206,7 @@ function renderQueue() {
   generateButton.disabled = full;
   detailVary.disabled = full;
   detailExpand.disabled = full;
+  if (typeof window.feedScrollIfFollowing === "function") window.feedScrollIfFollowing(false);
 }
 
 /* タスクカードの共通部品（本家式: ピル＋プロンプト全文＋チップ列） */
@@ -1460,6 +1461,7 @@ async function pollExtJobs() {
   extSeen.clear();
   for (const job of jobs) extSeen.set(job.prompt_id, job.state);
   syncFeedActive();
+  if (typeof window.feedScrollIfFollowing === "function") window.feedScrollIfFollowing(false);
   if (finishedAny && typeof window.refreshHistoryFeed === "function") {
     window.refreshHistoryFeed(true);
   }
@@ -1528,6 +1530,7 @@ function startJob(payload, settings) {
     ? `${waitingNote[payload.mode] || "待ちに入れました。"} モデルの読み込み中はバーが動き、描き始めるとステップが進みます。`
     : `${waitingNote[payload.mode] || "待ちに入れました。"} いま ${ahead} 件並んでいます。絵は 1 件ずつ描きます。`;
   renderQueue();
+  if (typeof window.feedScrollIfFollowing === "function") window.feedScrollIfFollowing(true);
   if (payload.mode !== "create") setSheet(false);
   sendJob(entry, payload);
   return true;
@@ -3733,10 +3736,29 @@ function setupTraining() {
     });
   }
   function syncNsfwToggles() {
-    ["#nsfw-blur-top", "#nsfw-blur-creator", "#nsfw-blur-live-top", "#nsfw-blur-live-models", "#nsfw-blur-create"].forEach((sel) => {
+    ["#nsfw-blur-top", "#nsfw-blur-creator", "#nsfw-blur-live-top", "#nsfw-blur-live-models"].forEach((sel) => {
       const box = q(sel);
       if (box) box.checked = blurNsfw;
     });
+    paintNsfwEye();
+  }
+  /* 生成フィードの NSFW 切替は本家式にツールバー右端の目のアイコン。
+     状態は他の画面の「NSFWをぼかす」と連動する（斜線＝ぼかし中）。 */
+  function paintNsfwEye() {
+    const btn = q("#nsfw-eye-create");
+    if (!btn) return;
+    btn.classList.toggle("is-blur", blurNsfw);
+    btn.setAttribute("aria-pressed", String(blurNsfw));
+    btn.title = blurNsfw ? "NSFWをぼかす：オン（押すと表示します）" : "NSFWを表示中（押すとぼかします）";
+  }
+  let toastTimer = null;
+  function showToast(text) {
+    const toast = q("#app-toast");
+    if (!toast) return;
+    toast.textContent = text;
+    toast.hidden = false;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast.hidden = true; }, 2200);
   }
   function paintTopWorks() {
     const box = q("#top-works");
@@ -4253,6 +4275,8 @@ function setupTraining() {
     shown: new Set(),
     scrolledOnce: false,
     scrollAfterLoad: false,
+    following: true,
+    pinning: false,
   };
 
   function feedDateKey(sec) {
@@ -4302,6 +4326,22 @@ function setupTraining() {
     }
     area.remove();
   }
+  /* カードの「コピー」は、作品の設定を入力欄へ上書きで移す（本家式）。
+     詳細が取れれば設定一式、取れなければプロンプトだけを移す。 */
+  async function pasteWorkToForm(entry) {
+    try {
+      const d = await api(`/api/creator/work?filename=${encodeURIComponent(entry.filename)}`);
+      applySettings(workSettingsOf(d));
+      statusLine.classList.remove("error");
+      statusLine.textContent = "作品の設定を入力欄に移しました。";
+    } catch (error) {
+      promptBox.value = entry.prompt || "";
+      paintTriggers();
+      statusLine.classList.remove("error");
+      statusLine.textContent = "プロンプトを入力欄に移しました。";
+    }
+    promptBox.focus();
+  }
   function feedFigure(image, settings, nsfw, workEntry) {
     const figure = document.createElement("figure");
     figure.className = "feed-fig";
@@ -4316,6 +4356,9 @@ function setupTraining() {
     if (nsfw) {
       clip.classList.add("nsfw-hide");
       clip.append(el("span", "nsfw-label", "NSFW"));
+    } else if (workEntry && workEntry.nsfw) {
+      /* 表示中の NSFW サムネイルには本家式の赤い警告三角（左上）を付ける */
+      clip.append(el("span", "nsfw-tri"));
     }
     figure.append(clip);
     const mark = document.createElement("button");
@@ -4337,6 +4380,9 @@ function setupTraining() {
         clip.classList.remove("nsfw-hide");
         const label = clip.querySelector(".nsfw-label");
         if (label) label.remove();
+        if (workEntry && workEntry.nsfw && !clip.querySelector(".nsfw-tri")) {
+          clip.append(el("span", "nsfw-tri"));
+        }
         if (image.filename) revealedWorks.add(image.filename);
         return;
       }
@@ -4409,7 +4455,7 @@ function setupTraining() {
       feedState.shown.add(entry.filename);
     });
     acts.append(
-      feedAct("コピー", "プロンプトをコピー", () => copyPromptText(first.prompt)),
+      feedAct("コピー", "設定を入力欄に移す（上書き）", () => pasteWorkToForm(first)),
       feedAct("詳細", "ビューアで開く", () => {
         if (firstFigure) openImageViewer(first.filename, firstFigure);
       }),
@@ -4487,7 +4533,67 @@ function setupTraining() {
   }
   function scrollFeedBottom(smooth) {
     const scroller = document.querySelector("main");
-    if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+    if (!scroller) return;
+    if (!smooth) {
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: "auto" });
+      return;
+    }
+    /* スムーズスクロール中は、途中のスクロールイベントで following が
+       外れないよう pinning で保護し、着地後に最終位置へ合わせ直す。 */
+    feedState.pinning = true;
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+    setTimeout(() => {
+      feedState.pinning = false;
+      if (feedState.following) {
+        scroller.scrollTo({ top: scroller.scrollHeight, behavior: "auto" });
+        feedState.following = feedNearBottom();
+        paintFeedBottomBtn();
+      }
+    }, 650);
+  }
+  /* 自動スクロールは「フィード下部にいるとき」だけ追随する（本家式）。
+     履歴を上に探している間は、キュー追加・生成完了でも画面を動かさない。
+     following はスクロール位置から常に更新し、下部へ戻れば追随が復活する。 */
+  function feedNearBottom() {
+    const scroller = document.querySelector("main");
+    if (!scroller) return true;
+    return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 160;
+  }
+  function scrollFeedBottomIfFollowing(smooth) {
+    if (feedState.following) scrollFeedBottom(smooth);
+  }
+  window.feedScrollIfFollowing = function (smooth) {
+    const view = document.body.dataset.view;
+    if (view && view !== "create") return;
+    scrollFeedBottomIfFollowing(smooth);
+  };
+  const feedScrollerEl = document.querySelector("main");
+  if (feedScrollerEl) {
+    feedScrollerEl.addEventListener("scroll", () => {
+      if (!feedState.pinning) {
+        feedState.following = feedNearBottom();
+      } else if (feedNearBottom()) {
+        feedState.following = true;
+      }
+      paintFeedBottomBtn();
+    }, { passive: true });
+  }
+  /* 上にスクロールして履歴を見ている間だけ、右下に「▼（最下部へ戻る）」を
+     浮かせる（本家式）。下部に戻れば消える。 */
+  function paintFeedBottomBtn() {
+    const btn = q("#feed-bottom-btn");
+    if (!btn) return;
+    const galleryBox = q("#gallery");
+    const hasCards = Boolean(galleryBox && galleryBox.querySelector(".task-card"));
+    btn.hidden = feedState.following || !hasCards;
+  }
+  const feedBottomBtn = q("#feed-bottom-btn");
+  if (feedBottomBtn) {
+    feedBottomBtn.addEventListener("click", () => {
+      feedState.following = true;
+      scrollFeedBottom(true);
+      paintFeedBottomBtn();
+    });
   }
   async function loadHistoryFeed(reset = false, more = false) {
     const galleryBox = q("#gallery");
@@ -4543,8 +4649,9 @@ function setupTraining() {
       }
       if (feedState.scrollAfterLoad) {
         feedState.scrollAfterLoad = false;
-        scrollFeedBottom(true);
+        scrollFeedBottomIfFollowing(true);
       }
+      paintFeedBottomBtn();
     } catch (error) {
       q("#feed-note").textContent = error.message;
     } finally {
@@ -4606,7 +4713,12 @@ function setupTraining() {
     });
     (videos || []).forEach((video) => thumbs.append(createVideoFigure(video, settings)));
     acts.append(
-      feedAct("コピー", "プロンプトをコピー", () => copyPromptText(settings.prompt)),
+      feedAct("コピー", "設定を入力欄に移す（上書き）", () => {
+        applySettings(settings);
+        statusLine.classList.remove("error");
+        statusLine.textContent = "作品の設定を入力欄に移しました。";
+        promptBox.focus();
+      }),
       feedAct("再生成", "同じ条件でもう一度作る", () => {
         applySettings(settings);
         form.requestSubmit();
@@ -4616,7 +4728,8 @@ function setupTraining() {
       })
     );
     galleryBox.append(card);
-    scrollFeedBottom(true);
+    scrollFeedBottomIfFollowing(true);
+    paintFeedBottomBtn();
   };
   /* ---- 全画面ビューア（本家式: 黒背景オーバーレイ＋右パネル＋下部固定の復元ボタン） ---- */
   const viewerState = { items: [], index: 0, detail: null };
@@ -4841,10 +4954,13 @@ function setupTraining() {
       if (should && !has) {
         clip.classList.add("nsfw-hide");
         if (!clip.querySelector(".nsfw-label")) clip.append(el("span", "nsfw-label", "NSFW"));
+        const tri = clip.querySelector(".nsfw-tri");
+        if (tri) tri.remove();
       } else if (!should && has) {
         clip.classList.remove("nsfw-hide");
         const label = clip.querySelector(".nsfw-label");
         if (label) label.remove();
+        if (entry.nsfw && !clip.querySelector(".nsfw-tri")) clip.append(el("span", "nsfw-tri"));
       }
     });
   }
@@ -5450,10 +5566,17 @@ function setupTraining() {
     }
     prompt.focus();
   });
-  ["#nsfw-blur-top", "#nsfw-blur-creator", "#nsfw-blur-live-top", "#nsfw-blur-live-models", "#nsfw-blur-create"].forEach((sel) => {
+  ["#nsfw-blur-top", "#nsfw-blur-creator", "#nsfw-blur-live-top", "#nsfw-blur-live-models"].forEach((sel) => {
     const box = q(sel);
     if (box) box.addEventListener("change", () => setBlurNsfw(box.checked));
   });
+  const nsfwEyeBtn = q("#nsfw-eye-create");
+  if (nsfwEyeBtn) {
+    nsfwEyeBtn.addEventListener("click", () => {
+      setBlurNsfw(!blurNsfw);
+      showToast(blurNsfw ? "NSFWをぼかします" : "NSFWを表示します");
+    });
+  }
   syncNsfwToggles();
   loadFrames();
 
