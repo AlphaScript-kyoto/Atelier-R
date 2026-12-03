@@ -846,11 +846,16 @@ class StudioHandler(BaseHTTPRequestHandler):
 
         filename は名前だけ、subfolder は「..」や絶対パスを含まない相対パスだけ、
         type は ComfyUI の決まった区分だけを通す（output_image_path と同じ水準）。
+        作品索引の表示名（muse/作品名）は、明示の subfolder が無いときに限り
+        サブフォルダ指定へ読み替える（ビューア・作品詳細が表示名のまま渡すため）。
         """
         filename = (query.get("filename") or [""])[0]
+        subfolder = (query.get("subfolder") or [""])[0].replace("\\", "/").strip("/")
+        if filename.startswith("muse/") and not subfolder:
+            subfolder = "muse"
+            filename = filename[len("muse/"):]
         if not filename or Path(filename).name != filename or filename.startswith("."):
             return None
-        subfolder = (query.get("subfolder") or [""])[0].replace("\\", "/").strip("/")
         parts = [part for part in subfolder.split("/") if part] if subfolder else []
         if any(part in {".", ".."} for part in parts):
             return None
