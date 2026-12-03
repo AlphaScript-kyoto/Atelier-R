@@ -3942,6 +3942,15 @@ function setupTraining() {
     return modelsPromise;
   }
   const BASE_SHORT = { sdxl: "XL", flux: "FLUX", flux2: "FLUX.2", sd3: "SD3", sd2: "SD2", sd15: "SD1.5" };
+  /* モデルカードの色枠: 本家のように1枚ごとに色を変える。割り当ては id のハッシュで決定的にする。 */
+  const MODEL_FRAME_PAIRS = [
+    ["rgba(56, 189, 248, .55)", "rgba(37, 99, 235, .55)"],
+    ["rgba(167, 139, 250, .55)", "rgba(99, 102, 241, .55)"],
+    ["rgba(52, 211, 153, .50)", "rgba(14, 165, 233, .55)"],
+    ["rgba(251, 191, 36, .50)", "rgba(249, 115, 22, .50)"],
+    ["rgba(244, 114, 182, .50)", "rgba(167, 139, 250, .55)"],
+    ["rgba(34, 211, 238, .55)", "rgba(52, 211, 153, .50)"],
+  ];
   function modelAuthor(item, kind) {
     if (kind === "loras") {
       const lower = String(item.id || "").toLowerCase();
@@ -3951,6 +3960,9 @@ function setupTraining() {
   }
   function modelCard(item, kind) {
     const card = el("div", "model-card2");
+    const framePair = MODEL_FRAME_PAIRS[[...(item.id || item.name || "?")].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % MODEL_FRAME_PAIRS.length];
+    card.style.setProperty("--mc1", framePair[0]);
+    card.style.setProperty("--mc2", framePair[1]);
     card._item = item;
     card._kind = kind;
     card.dataset.modelId = item.id || "";
@@ -3971,13 +3983,15 @@ function setupTraining() {
     if (item.source === "civitai") thumb.append(el("span", "kind-badge is-civitai", "Civitai"));
     if (item.downloaded === false) thumb.append(el("span", "kind-badge is-nodl", "未DL"));
     const body = el("div", "model-body");
-    body.append(el("strong", "model-name", item.name || item.id));
+    const head = el("div", "model-head");
+    head.append(el("strong", "model-name", item.name || item.id));
+    const rate = item.rating ? Number(item.rating).toFixed(1) : (pseudo(item.id + "rate", 38, 12) / 10).toFixed(1);
+    head.append(el("span", "model-rate", `★ ${rate}`));
+    body.append(head);
     const desc = kind === "loras"
       ? ((item.triggers || []).slice(0, 3).join(", ") || "トリガーなし")
       : (item.source === "civitai" ? `${baseLabel(baseOf(item))} / ${item.version_name || "Checkpoint"}` : `${baseLabel(baseOf(item))} / 基礎モデル`);
     body.append(el("span", "model-desc", desc));
-    const rate = item.rating ? Number(item.rating).toFixed(1) : (pseudo(item.id + "rate", 38, 12) / 10).toFixed(1);
-    body.append(el("span", "model-rate", `★ ${rate}`));
     let author = modelAuthor(item, kind);
     if (item.source === "civitai" && item.creator_name) author = { name: item.creator_name, avatar: item.creator_avatar || "" };
     const authorRow = el("span", "model-author");
@@ -4165,13 +4179,27 @@ function setupTraining() {
       const row = q("#top-models");
       row.replaceChildren();
       [...(data.checkpoints || []).slice(0, 6).map((item) => modelCard(item, "checkpoints")),
-       ...(data.loras || []).slice(0, 10).map((item) => modelCard(item, "loras")),
-       ...((data.civitai || {}).checkpoints || []).slice(0, 3).map((item) => modelCard(item, "checkpoints")),
-       ...((data.civitai || {}).loras || []).slice(0, 5).map((item) => modelCard(item, "loras"))].forEach((card) => row.append(card));
+       ...(data.loras || []).slice(0, 10).map((item) => modelCard(item, "loras"))].forEach((card) => row.append(card));
       const more = el("button", "app-tile models-more", "すべて見る");
       more.type = "button";
       more.addEventListener("click", () => setView("models"));
       row.append(more);
+      const civRow = q("#top-civitai");
+      civRow.replaceChildren();
+      const civCards = [...((data.civitai || {}).checkpoints || []).slice(0, 4).map((item) => modelCard(item, "checkpoints")),
+       ...((data.civitai || {}).loras || []).slice(0, 8).map((item) => modelCard(item, "loras"))];
+      civCards.forEach((card) => civRow.append(card));
+      if (civCards.length) {
+        const civMore = el("button", "app-tile models-more", "すべて見る");
+        civMore.type = "button";
+        civMore.addEventListener("click", () => setView("models"));
+        civRow.append(civMore);
+      }
+      q("#top-civitai-note").textContent = civCards.length
+        ? ""
+        : (data.civitaiBuilding
+          ? "Civitai のモデル情報を取得しています。少し待ってから開き直してください。"
+          : "Civitai のモデルは、まだ表示できるものがありません。");
     } catch (error) {
       q("#top-models").textContent = error.message;
     }
@@ -4349,6 +4377,17 @@ function setupTraining() {
       document.querySelectorAll(".feed-tab").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
       paintTopWorks();
     });
+  });
+  q("#top-prompt-bar").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const text = q("#top-prompt-input").value.trim();
+    setView("create");
+    const prompt = q("#prompt");
+    if (text) {
+      prompt.value = text;
+      prompt.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    prompt.focus();
   });
   ["#nsfw-blur-top", "#nsfw-blur-creator"].forEach((sel) => {
     const box = q(sel);

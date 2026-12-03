@@ -3103,3 +3103,58 @@ input:not([type="checkbox"]):not([type="radio"]):focus {
   .work-author { margin-right: 34px; }
   dialog[open] { padding: 8px; }
 }
+
+/* ---- トップ: Civitai専用行＋モデルカードの本家寄せ＋フローティングプロンプトバー (2026-12-03) ---- */
+.model-card2 {
+  border: 1px solid transparent;
+  background:
+    linear-gradient(var(--card), var(--card)) padding-box,
+    linear-gradient(135deg, var(--mc1, rgba(56, 189, 248, .55)), var(--mc2, rgba(167, 139, 250, .55))) border-box;
+}
+.models-row .model-card2 { flex-basis: 224px; }
+.model-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.model-head .model-name { flex: 1 1 auto; min-width: 0; }
+.model-head .model-rate { flex: 0 0 auto; padding-top: 1px; }
+#view-top .page-inner { padding-bottom: 96px; }
+.top-prompt-bar {
+  position: fixed;
+  left: calc(50% + 36px);
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(680px, calc(100vw - 140px));
+  padding: 8px 8px 8px 20px;
+  border-radius: 999px;
+  background: rgba(10, 20, 46, .94);
+  border: 1px solid rgba(96, 165, 250, .45);
+  box-shadow: 0 12px 32px rgba(2, 6, 20, .55);
+}
+.top-prompt-bar input {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  color: var(--text);
+  font-size: 15px;
+}
+.top-prompt-bar input::placeholder { color: var(--muted); }
+.top-prompt-go {
+  flex: 0 0 auto;
+  border: 0;
+  cursor: pointer;
+  padding: 10px 22px;
+  border-radius: 999px;
+  font-weight: 800;
+  font-size: 14px;
+  color: #ffffff;
+  background: linear-gradient(135deg, #2563eb, #38bdf8);
+  box-shadow: 0 4px 14px rgba(37, 99, 235, .45);
+}
+@media (max-width: 800px) {
+  .top-prompt-bar { left: 50%; width: calc(100vw - 24px); bottom: 12px; }
+  .models-row .model-card2 { flex-basis: 180px; }
+}

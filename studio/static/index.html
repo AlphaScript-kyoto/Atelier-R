@@ -459,10 +459,17 @@
       <div id="top-apps" class="apps-grid"></div>
       <h3 class="view-h">モデル / LoRA</h3>
       <div id="top-models" class="models-row"></div>
+      <h3 class="view-h">Civitai のモデル</h3>
+      <div id="top-civitai" class="models-row"></div>
+      <p id="top-civitai-note" class="hint"></p>
       <h3 class="view-h">クリエイター</h3>
       <div id="top-creators" class="creators-row"></div>
       <p class="hint">いいね・お気に入り・閲覧数などの数字は、疑似SeaArtの演出表示です（作品数・使用回数は実数）。</p>
     </div>
+    <form id="top-prompt-bar" class="top-prompt-bar">
+      <input id="top-prompt-input" type="text" placeholder="何を創造したいですか？" autocomplete="off">
+      <button type="submit" class="top-prompt-go">創作</button>
+    </form>
   </section>
   <section id="view-models" class="page-view" hidden>
     <div class="page-inner">
