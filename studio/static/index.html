@@ -8,11 +8,27 @@
 </head>
 <body>
   <nav id="tool-rail" aria-label="機能">
+    <button id="nav-top" type="button" class="rail-btn" data-nav="top" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3l9 8h-3v9h-4v-6H10v6H6v-9H3l9-8z"/></svg>
+      <span>トップ</span>
+    </button>
+    <button id="nav-create" type="button" class="rail-btn" data-nav="create" aria-pressed="true">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zM20.7 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
+      <span>生成</span>
+    </button>
     <button id="train-open" type="button" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path fill="currentColor" d="M4 7.5 12 4l8 3.5-8 3.5-8-3.5Zm0 4.5 8 3.5 8-3.5v2L12 18l-8-3.5v-2Zm0 4.5 8 3.5 8-3.5v2L12 22.5 4 19v-2.5Z"/>
       </svg>
       <span>LoRA</span>
+    </button>
+    <button id="nav-models" type="button" class="rail-btn" data-nav="models" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>
+      <span>モデル</span>
+    </button>
+    <button id="nav-creator" type="button" class="rail-btn" data-nav="creator" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 12a5 5 0 1 0-5-5 5 5 0 0 0 5 5zm0 2.5c-4.4 0-8 2.2-8 5v1h16v-1c0-2.8-3.6-5-8-5z"/></svg>
+      <span>クリエイター</span>
     </button>
   </nav>
   <div id="select-tools">
@@ -29,7 +45,14 @@
       <h1>Atelier R</h1>
     </header>
 
-    <section>
+    <section class="mode-section">
+      <div id="mode-toggle" class="mode-toggle" role="group" aria-label="生成モード">
+        <button id="mode-image" type="button" class="choice" aria-pressed="true">画像生成</button>
+        <button id="mode-video" type="button" class="choice" aria-pressed="false">動画生成</button>
+      </div>
+    </section>
+
+    <section data-img-section>
       <span class="label">基礎モデル</span>
       <select id="checkpoint" hidden></select>
       <div id="checkpoint-current"></div>
@@ -41,7 +64,7 @@
       <p class="hint">FLUX のときだけ使います（cfg 1.0、euler / simple、20 ステップ）。標準は 3.5 です。上げるとプロンプトに忠実に、下げると自然な写りになります。</p>
     </section>
 
-    <section>
+    <section data-img-section>
         <div class="section-head">
         <span class="label">LoRA</span>
         <span class="section-actions">
@@ -52,7 +75,7 @@
       <p class="hint">追加するを押すと、ベースモデルごとに分かれたサムネイルの一覧が出ます。今の基礎モデルに合わない LoRA は選べません。同時に 5 つまでです。カーソルを合わせると、画像を入れるボタンと、URLがあるときは詳細が出ます。</p>
     </section>
 
-    <section>
+    <section data-img-section>
       <span class="label">縦横比</span>
       <div class="ratio-labels"><span>縦向き</span><span>横向き</span></div>
       <div id="ratios" class="ratio-grid"></div>
@@ -77,9 +100,40 @@
       <p class="hint">1536を超える辺は、描いたあと指定サイズまで拡大します。最大は8K（7680×4320）です。大きいサイズほど、一度に作れる枚数は少なくなります。</p>
     </section>
 
-    <section>
+    <section data-img-section>
       <label class="label" for="count">一度に作る枚数</label>
       <input id="count" class="count-input" type="number" min="1" max="99" step="1" value="1" inputmode="numeric">
+    </section>
+
+    <section id="video-settings" hidden>
+      <span class="label">作り方</span>
+      <div id="vmode" class="steps-grid" role="group" aria-label="作り方">
+        <button type="button" class="choice" data-value="t2v" aria-pressed="true">文章から</button>
+        <button type="button" class="choice" data-value="i2v" aria-pressed="false">画像から</button>
+      </div>
+      <div id="vstart" hidden>
+        <span class="label">元の画像</span>
+        <input id="vstart-file" type="file" accept="image/*">
+        <p class="hint" id="vstart-name">画像を選ぶと、その絵から動き出します。アトリエで作った絵を使うときは、保存フォルダから選んでください。</p>
+      </div>
+      <span class="label">動画モデル</span>
+      <div class="video-model-card">
+        <strong>Wan 2.2</strong>
+        <span>TI2V 5B（このPCで動く動画モデル）</span>
+      </div>
+      <span class="label">大きさ</span>
+      <div id="vsize" class="steps-grid" role="group" aria-label="動画の大きさ">
+        <button type="button" class="choice" data-w="832" data-h="480" aria-pressed="true">横 832×480</button>
+        <button type="button" class="choice" data-w="480" data-h="832" aria-pressed="false">縦 480×832</button>
+        <button type="button" class="choice" data-w="640" data-h="640" aria-pressed="false">正方形</button>
+      </div>
+      <span class="label">長さ</span>
+      <div id="vlength" class="steps-grid" role="group" aria-label="動画の長さ">
+        <button type="button" class="choice" data-value="49" aria-pressed="true">約2秒</button>
+        <button type="button" class="choice" data-value="81" aria-pressed="false">約3.4秒</button>
+        <button type="button" class="choice" data-value="121" aria-pressed="false">約5秒</button>
+      </div>
+      <p class="hint">文章から動画を作ります。20ステップ・24fpsが標準です。長く大きいほど時間がかかります。最初は「横・約2秒」で試すのがおすすめです。</p>
     </section>
   </aside>
   </div>
@@ -106,6 +160,14 @@
       <p id="negative-flux-note" class="hint" hidden>FLUX ではこの欄は使われません。</p>
       <textarea id="negative" rows="3">worst quality, low quality, bad anatomy, bad hands, missing fingers, extra digits, text, watermark, blurry, empty eyes, dull eyes, flat color</textarea>
     </details>
+    <div id="steps-block" class="steps-block" data-img-section>
+      <span class="label">ステップ数</span>
+      <div id="steps" class="steps-grid" role="group" aria-label="ステップ数">
+        <button type="button" class="choice" data-value="8" aria-pressed="false">8</button>
+        <button type="button" class="choice" data-value="20" aria-pressed="false">20</button>
+        <button type="button" class="choice" data-value="28" aria-pressed="true">28</button>
+      </div>
+    </div>
     <div class="actions">
       <button id="random-prompt" type="button">ランダム</button>
       <button id="generate" type="submit">生成する</button>
@@ -362,6 +424,112 @@
       </aside>
     </div>
   </section>
+
+  <section id="view-top" class="page-view" hidden>
+    <div class="page-inner">
+      <header class="page-head">
+        <div>
+          <p class="eyebrow">ATELIER R</p>
+          <h2 class="page-title">トップ</h2>
+        </div>
+        <p class="hint">新着の作品、モデル、クリエイターへの入口です。</p>
+        <div class="balance-bar"><span>スタミナ <b>∞</b></span><span>クレジット <b>∞</b></span></div>
+      </header>
+      <h3 class="view-h">おすすめ作品</h3>
+      <div id="top-works" class="works-grid"></div>
+      <p id="top-works-note" class="hint"></p>
+      <h3 class="view-h">サービス / AIアプリ</h3>
+      <div id="top-apps" class="apps-grid"></div>
+      <h3 class="view-h">モデル / LoRA</h3>
+      <div id="top-models" class="models-row"></div>
+      <h3 class="view-h">クリエイター</h3>
+      <div id="top-creators" class="creators-row"></div>
+      <p class="hint">いいね・お気に入り・閲覧数などの数字は、疑似SeaArtの演出表示です（作品数・使用回数は実数）。</p>
+    </div>
+  </section>
+  <section id="view-models" class="page-view" hidden>
+    <div class="page-inner">
+      <header class="page-head">
+        <div>
+          <p class="eyebrow">MODELS</p>
+          <h2 class="page-title">モデル / LoRA</h2>
+        </div>
+        <p class="hint">Atelier R で使える基礎モデルと LoRA の一覧です。</p>
+        <div class="balance-bar"><span>スタミナ <b>∞</b></span><span>クレジット <b>∞</b></span></div>
+      </header>
+      <div class="chip-row" id="models-filter">
+        <button type="button" class="chip" data-filter="all" aria-pressed="true">すべて</button>
+        <button type="button" class="chip" data-filter="checkpoints" aria-pressed="false">Checkpoint</button>
+        <button type="button" class="chip" data-filter="loras" aria-pressed="false">LoRA</button>
+      </div>
+      <div id="models-grid" class="models-grid"></div>
+      <p id="models-note" class="hint"></p>
+    </div>
+  </section>
+  <section id="view-creator" class="page-view" hidden>
+    <div class="page-inner">
+      <div class="chip-row" id="creator-switch"></div>
+      <div id="creator-head"></div>
+      <div class="chip-row" id="creator-tabs">
+        <button type="button" class="chip" data-ctab="works" aria-pressed="true">作品 <span id="creator-works-count"></span></button>
+        <button type="button" class="chip" data-ctab="models" aria-pressed="false">LoRA・モデル <span id="creator-models-count"></span></button>
+      </div>
+      <div id="creator-works" class="works-grid"></div>
+      <button id="creator-more" type="button" hidden>もっと見る</button>
+      <p id="creator-works-note" class="hint"></p>
+      <div id="creator-models" class="models-grid" hidden></div>
+      <p class="hint">いいね・お気に入り・閲覧数などの数字は、疑似SeaArtの演出表示です（作品数・使用回数は実数）。</p>
+    </div>
+  </section>
+  <dialog id="work-detail">
+    <button id="work-scrim" type="button" aria-label="閉じる"></button>
+    <div class="work-layout">
+      <div class="work-stage">
+        <img id="work-image" alt="作品">
+      </div>
+      <div class="work-side">
+        <button id="work-close" type="button" aria-label="閉じる">×</button>
+        <p id="work-creator" class="work-creator-line"></p>
+        <h2>生成条件</h2>
+        <dl id="work-facts"></dl>
+        <h3>プロンプト</h3>
+        <p id="work-prompt" class="work-text"></p>
+        <h3>避けたい内容</h3>
+        <p id="work-negative" class="work-text"></p>
+        <button id="work-create" type="button">この設定で作る</button>
+        <p id="work-note" class="hint"></p>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="model-detail">
+    <button id="model-scrim" type="button" aria-label="閉じる"></button>
+    <div class="work-layout model-layout">
+      <div class="model-left">
+        <div class="model-sample"><img id="model-sample-img" alt="サンプル画像"></div>
+        <h3 class="view-h">関連作品</h3>
+        <div id="model-works" class="works-grid"></div>
+        <p id="model-works-note" class="hint"></p>
+      </div>
+      <div class="work-side">
+        <button id="model-close" type="button" aria-label="閉じる">×</button>
+        <span id="model-kind-badge" class="kind-badge static"></span>
+        <h2 id="model-title"></h2>
+        <div id="model-versions" class="chip-row"></div>
+        <div id="model-stats" class="stats-row"></div>
+        <p id="model-rate" class="model-rate"></p>
+        <div id="model-author" class="creator-card"></div>
+        <h3>説明</h3>
+        <p id="model-desc" class="work-text"></p>
+        <h3>トリガーワード</h3>
+        <div id="model-triggers" class="trigger-list"></div>
+        <h3>詳細</h3>
+        <dl id="model-facts"></dl>
+        <button id="model-main-btn" type="button">創作</button>
+        <p id="model-note" class="hint"></p>
+      </div>
+    </div>
+  </dialog>
   <script src="/app.js"></script>
 </body>
 </html>

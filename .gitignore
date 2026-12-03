@@ -26,3 +26,14 @@ studio/lora_names.json
 
 # Tailscale の許可ルールの控え。この PC にだけ置く
 tailscale-policy-backup.json
+
+# Backups, logs and generated caches (added 2026-12-03)
+*.bak-*
+studio/*.log
+studio/creator_thumbs/
+studio/base_model_cache.json
+studio/.serena/
+
+# Downloaded third-party tools and shortcuts (not studio code)
+catchlight/
+*.lnk

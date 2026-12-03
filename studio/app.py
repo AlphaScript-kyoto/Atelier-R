@@ -266,6 +266,14 @@ BYTES_PER_PIXEL = 12
 MAX_OUTPUT_BYTES = 4 * 1024 * 1024 * 1024
 VARY_COUNT = 3
 VARY_DENOISE = 0.55
+# 顔リファイン（2026-12-03 持ち主決定）: 生成後に顔だけを切り出して描き直し、貼り戻す任意工程。
+# 検出モデルは deepghs/anime_face_detection v1.4_n（YOLO 系 ONNX、MIT）。
+# 入手元: https://huggingface.co/deepghs/anime_face_detection （face_detect_v1.4_n/model.onnx）
+FACE_REFINE_DENOISE = 0.35
+FACE_REFINE_TARGET_SIDE = 768
+FACE_REFINE_EYE_SUFFIX = ", detailed eyes, beautiful detailed eyes"
+FACE_DETECT_MODEL_PATH = Path(__file__).resolve().parent / "anime_face_detect.onnx"
+FACE_DETECT_THRESHOLD = 0.28
 QUEUE_LIMIT = 10
 EXPAND_PADS = (128, 256, 384)
 EXPAND_PROMPT_SUFFIX = ", extended background, continuing the same background, same curtains, same wall, matching lighting, no extra objects, no extra people"
@@ -274,6 +282,10 @@ EXPAND_NEGATIVE_SUFFIX = ", extra person, duplicate, cloned character, umbrella,
 _comfy_process: subprocess.Popen | None = None
 _jobs: dict[str, dict] = {}
 _jobs_lock = threading.Lock()
+_refine_jobs: dict[str, dict] = {}
+_refine_lock = threading.Lock()
+_face_session = None
+_face_session_lock = threading.Lock()
 
 
 def comfy_is_up() -> bool:
@@ -731,6 +743,329 @@ def atelier_loras() -> list[dict]:
             })
     found.sort(key=lambda item: (not item["mine"], item["name"].lower()))
     return found
+
+
+# ---- トップ／モデル／クリエイターページ用（2026-12-03 追加） ----
+# 生成済み PNG のメタデータ（ComfyUI の prompt グラフ）から、作品の条件を読み取る。
+CREATOR_LORA_PREFIXES = {"olivia": ("olivia",), "eleanor": ("eleanor",), "sophia": ("sophia",)}
+THUMB_DIR = Path(__file__).resolve().parent / "creator_thumbs"
+_works_index: dict = {"stamp": None, "entries": [], "building": False}
+_works_index_lock = threading.Lock()
+
+
+def png_prompt_graph(path: Path) -> dict | None:
+    """PNG の tEXt 'prompt' チャンクに入っている ComfyUI グラフを読む。"""
+    try:
+        with path.open("rb") as handle:
+            if handle.read(8) != b"\x89PNG\r\n\x1a\n":
+                return None
+            while True:
+                header = handle.read(8)
+                if len(header) < 8:
+                    return None
+                length, kind = struct.unpack(">I4s", header)
+                if length > 20_000_000:
+                    return None
+                if kind == b"tEXt":
+                    chunk = handle.read(length)
+                    handle.read(4)
+                    if len(chunk) != length:
+                        return None
+                    key, _, value = chunk.partition(b"\x00")
+                    if key == b"prompt":
+                        try:
+                            graph = json.loads(value.decode("utf-8"))
+                        except (UnicodeDecodeError, json.JSONDecodeError):
+                            return None
+                        return graph if isinstance(graph, dict) else None
+                    continue
+                if kind == b"IEND":
+                    return None
+                handle.seek(length + 4, os.SEEK_CUR)
+    except OSError:
+        return None
+
+
+def _graph_ref_text(graph: dict, ref: object, depth: int = 0) -> str:
+    """ノード参照をたどって CLIPTextEncode の text を集める（2人モードの合流ノードにも対応）。"""
+    if not isinstance(ref, list) or not ref or depth > 2:
+        return ""
+    node = graph.get(str(ref[0]))
+    if not isinstance(node, dict):
+        return ""
+    inputs = node.get("inputs") or {}
+    if node.get("class_type") == "CLIPTextEncode":
+        text = inputs.get("text")
+        return text if isinstance(text, str) else ""
+    pieces: list[str] = []
+    for value in inputs.values():
+        if isinstance(value, list) and value and isinstance(value[0], (str, int)):
+            piece = _graph_ref_text(graph, value, depth + 1)
+            if piece and piece not in pieces:
+                pieces.append(piece)
+    return " / ".join(pieces)
+
+
+def work_params(graph: dict | None) -> dict:
+    """グラフから、画面表示と設定復元に使う条件を取り出す。取れない項目は空にする。"""
+    result: dict = {
+        "checkpoint": "",
+        "loras": [],
+        "seed": None,
+        "steps": None,
+        "cfg": None,
+        "sampler": "",
+        "prompt": "",
+        "negative": "",
+        "latent_width": None,
+        "latent_height": None,
+    }
+    if not isinstance(graph, dict):
+        return result
+    sampler_node = None
+    for node in graph.values():
+        if not isinstance(node, dict):
+            continue
+        inputs = node.get("inputs") or {}
+        kind = node.get("class_type") or ""
+        if kind == "CheckpointLoaderSimple" and not result["checkpoint"]:
+            name = inputs.get("ckpt_name")
+            if isinstance(name, str):
+                result["checkpoint"] = name
+        elif kind == "UNETLoader" and not result["checkpoint"]:
+            name = inputs.get("unet_name")
+            if isinstance(name, str):
+                result["checkpoint"] = name
+        if "lora_name" in inputs and isinstance(inputs.get("lora_name"), str):
+            strength = inputs.get("strength_model", inputs.get("strength", 1))
+            try:
+                strength = float(strength)
+            except (TypeError, ValueError):
+                strength = 1.0
+            result["loras"].append({"id": inputs["lora_name"], "strength": strength})
+        if kind == "EmptyLatentImage":
+            if isinstance(inputs.get("width"), int):
+                result["latent_width"] = inputs["width"]
+            if isinstance(inputs.get("height"), int):
+                result["latent_height"] = inputs["height"]
+        if kind == "KSampler" and sampler_node is None:
+            sampler_node = node
+    if sampler_node is not None:
+        inputs = sampler_node.get("inputs") or {}
+        seed = inputs.get("seed", inputs.get("noise_seed"))
+        if isinstance(seed, int):
+            result["seed"] = seed
+        if isinstance(inputs.get("steps"), int):
+            result["steps"] = inputs["steps"]
+        cfg = inputs.get("cfg")
+        if isinstance(cfg, (int, float)):
+            result["cfg"] = cfg
+        if isinstance(inputs.get("sampler_name"), str):
+            result["sampler"] = inputs["sampler_name"]
+        result["prompt"] = strip_expand_suffix(_graph_ref_text(graph, inputs.get("positive")))
+        result["negative"] = _graph_ref_text(graph, inputs.get("negative"))
+    if not result["prompt"]:
+        result["prompt"] = positive_text(json.dumps(graph).encode("utf-8")) if graph else ""
+    return result
+
+
+def _scan_works_index(stamp: tuple[int, int]) -> None:
+    entries: list[dict] = []
+    if OUTPUT_DIR.is_dir():
+        files = [
+            path
+            for path in OUTPUT_DIR.glob("studio_*.png")
+            if not path.name.startswith("studio_expand_")
+        ]
+        files.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+        for path in files:
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            params = work_params(png_prompt_graph(path))
+            size = png_size(path)
+            entries.append({
+                "filename": path.name,
+                "created": int(stat.st_mtime),
+                "width": size[0] if size else params["latent_width"],
+                "height": size[1] if size else params["latent_height"],
+                "prompt": params["prompt"],
+                "checkpoint": params["checkpoint"],
+                "seed": params["seed"],
+                "steps": params["steps"],
+                "loras": [item["id"] for item in params["loras"]],
+            })
+    with _works_index_lock:
+        _works_index["stamp"] = stamp
+        _works_index["entries"] = entries
+        _works_index["building"] = False
+
+
+def works_index() -> tuple[list[dict], bool]:
+    """作品一覧の索引。集計は裏で行い、画面は待たせない（LoRA使用回数と同じ方式）。"""
+    stamp = _output_stamp()
+    with _works_index_lock:
+        if _works_index["stamp"] == stamp and _works_index["entries"]:
+            return list(_works_index["entries"]), False
+        entries = list(_works_index["entries"])
+        building = bool(_works_index["building"])
+        if not building:
+            _works_index["building"] = True
+            threading.Thread(target=_scan_works_index, args=(stamp,), daemon=True).start()
+            building = True
+    return entries, building
+
+
+def creator_keys_of(lora_ids: list) -> set[str]:
+    found: set[str] = set()
+    for key, prefixes in CREATOR_LORA_PREFIXES.items():
+        for name in lora_ids:
+            if isinstance(name, str) and name.lower().startswith(prefixes):
+                found.add(key)
+                break
+    return found
+
+
+def creator_works(creator: str = "", offset: int = 0, limit: int = 30, checkpoint: str = "", lora: str = "") -> dict:
+    entries, building = works_index()
+    if creator in CREATOR_LORA_PREFIXES:
+        entries = [entry for entry in entries if creator in creator_keys_of(entry.get("loras") or [])]
+    if checkpoint:
+        entries = [entry for entry in entries if (entry.get("checkpoint") or "") == checkpoint]
+    if lora:
+        entries = [entry for entry in entries if lora in (entry.get("loras") or [])]
+    total = len(entries)
+    page = entries[offset:offset + limit] if offset < total else []
+    return {"total": total, "works": page, "building": building}
+
+
+def creator_work_detail(filename: str) -> dict | None:
+    if not filename or Path(filename).name != filename or not filename.startswith("studio_"):
+        return None
+    path = OUTPUT_DIR / filename
+    if not path.is_file():
+        return None
+    params = work_params(png_prompt_graph(path))
+    size = png_size(path)
+    try:
+        created = int(path.stat().st_mtime)
+    except OSError:
+        created = 0
+    return {
+        "filename": filename,
+        "created": created,
+        "width": size[0] if size else params["latent_width"],
+        "height": size[1] if size else params["latent_height"],
+        "prompt": params["prompt"],
+        "negative": params["negative"],
+        "checkpoint": params["checkpoint"],
+        "loras": params["loras"],
+        "seed": params["seed"],
+        "steps": params["steps"],
+        "cfg": params["cfg"],
+        "sampler": params["sampler"],
+        "creators": sorted(creator_keys_of([item["id"] for item in params["loras"]])),
+    }
+
+
+def _civitai_version_id(url: str) -> str:
+    """カードの出典 URL から Civitai の version id を取り出す（第3弾の連携用）。"""
+    if not url or "civitai.com" not in url:
+        return ""
+    try:
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    except ValueError:
+        return ""
+    values = query.get("modelVersionId") or []
+    return str(values[0]) if values else ""
+
+
+def _civitai_model_id(url: str) -> str:
+    """カードの出典 URL から Civitai の model id を取り出す（第3弾の詳細画面用）。"""
+    if not url or "civitai.com" not in url:
+        return ""
+    parts = [piece for piece in urllib.parse.urlparse(url).path.split("/") if piece]
+    if len(parts) >= 2 and parts[0] == "models" and parts[1].isdigit():
+        return parts[1]
+    return ""
+
+
+def _with_source_fields(item: dict) -> dict:
+    """将来の Civitai 連携に備えた素性フィールド。今は全件この PC にある実ファイル。"""
+    url = str(item.get("url") or "")
+    return {
+        **item,
+        "source": "local",
+        "downloaded": True,
+        "civitai_model_id": _civitai_model_id(url),
+        "civitai_version_id": _civitai_version_id(url),
+    }
+
+
+def creator_models() -> dict:
+    options = list_options()
+    counts = lora_use_counts()
+    entries, _building = works_index()
+    checkpoint_uses: dict[str, int] = {}
+    for entry in entries:
+        name = entry.get("checkpoint") or ""
+        if name:
+            checkpoint_uses[name] = checkpoint_uses.get(name, 0) + 1
+    return {
+        "ready": bool(options.get("ready")),
+        "checkpoints": [
+            _with_source_fields({**item, "uses": checkpoint_uses.get(item["id"])})
+            for item in options.get("checkpoints", [])
+        ],
+        "loras": [
+            _with_source_fields({**item, "uses": counts.get(item["id"], 0)})
+            for item in options.get("loras", [])
+        ],
+    }
+
+
+def creator_thumb(filename: str, width: int) -> tuple[bytes, str] | None:
+    """作品のサムネイル（JPEG）。作って保存し、次からは使い回す。"""
+    if not filename or Path(filename).name != filename or not filename.startswith("studio_"):
+        return None
+    source = OUTPUT_DIR / filename
+    if not source.is_file():
+        return None
+    width = max(160, min(960, int(width or 480)))
+    try:
+        stamp = int(source.stat().st_mtime)
+    except OSError:
+        stamp = 0
+    cache = THUMB_DIR / f"{Path(filename).stem}_{stamp}_{width}.jpg"
+    if cache.is_file():
+        try:
+            return cache.read_bytes(), "image/jpeg"
+        except OSError:
+            pass
+    try:
+        from PIL import Image  # ComfyUI の venv に入っている Pillow を使う
+
+        with Image.open(source) as image:
+            image = image.convert("RGB")
+            if image.width > width:
+                height = max(1, round(image.height * width / image.width))
+                image = image.resize((width, height), Image.LANCZOS)
+            buffer = io.BytesIO()
+            image.save(buffer, "JPEG", quality=82)
+            data = buffer.getvalue()
+    except Exception:
+        try:
+            return source.read_bytes(), "image/png"
+        except OSError:
+            return None
+    try:
+        THUMB_DIR.mkdir(parents=True, exist_ok=True)
+        cache.write_bytes(data)
+    except OSError:
+        pass
+    return data, "image/jpeg"
+
 
 
 def clean_trigger_word(word: str) -> str:
@@ -2046,6 +2381,58 @@ def generation_inputs(body: dict, mode: str, *, fill_negative: bool = False, for
     if checkpoint_base == "sdxl" and tuning.get("steps") == 8:
         fitted = [(SDXL_LIGHTNING_LORA, 1.0)] + fitted
 
+    if mode == "couple":
+        if checkpoint_base != "sdxl":
+            raise ValueError("2人モードはSDXLの基礎モデル専用です。")
+        prompt_p1 = str(body.get("prompt_p1") or "").strip()
+        prompt_p2 = str(body.get("prompt_p2") or "").strip()
+        if not prompt_p1 or not prompt_p2:
+            raise ValueError("2人モードでは、キャラ1とキャラ2の欄を両方書いてください。")
+        if len(prompt_p1) > 4000 or len(prompt_p2) > 4000:
+            raise ValueError("文章が長すぎます。4000 文字以内にしてください。")
+        prompt_action = str(body.get("prompt_action") or "").strip()[:4000]
+        try:
+            split = int(body.get("split") or 50)
+        except (TypeError, ValueError) as error:
+            raise ValueError("分割位置を確認してください。") from error
+        if split < 10 or split > 90:
+            raise ValueError("分割位置は 10 から 90 の間で選んでください。")
+        swap = bool(body.get("swap") or False)
+        width, height = image_size(body)
+        try:
+            count = int(body.get("count") or 1)
+        except (TypeError, ValueError) as error:
+            raise ValueError("枚数を確認してください。") from error
+        if count < 1 or count > 99:
+            raise ValueError("一度に作れる枚数は 1 枚から 99 枚です。")
+        ensure_memory(width, height, count)
+        draw_width, draw_height = sampling_size(width, height)
+        # 2人モードは Lightning LoRA を使わず、画面と同じ 28 steps を既定にする。
+        couple_tuning = sdxl_agent_tuning(body, default_steps=28)
+        couple_loras = fitting_loras(chosen_loras, checkpoint_base, lora_bases)
+        return {
+            "checkpoint": checkpoint,
+            "base": checkpoint_base,
+            "skipped_loras": skipped,
+            **couple_tuning,
+            "loras": couple_loras,
+            "prompt": prompt,
+            "negative": negative,
+            "seed": read_seed(body, fresh=False),
+            "count": count,
+            "width": width,
+            "height": height,
+            "out_width": width,
+            "out_height": height,
+            "draw_width": draw_width,
+            "draw_height": draw_height,
+            "prompt_p1": prompt_p1,
+            "prompt_p2": prompt_p2,
+            "prompt_action": prompt_action,
+            "split": split,
+            "swap": swap,
+        }
+
     if mode == "create":
         width, height = image_size(body)
         try:
@@ -2225,7 +2612,13 @@ def add_sampler(
     latent_ref: list,
     denoise: float,
     spec: dict | None = None,
+    *,
+    positive_ref: list | None = None,
+    negative_ref: list | None = None,
 ) -> None:
+    # positive_ref / negative_ref 未指定時は従来どおり 4 / 5（add_prompts）を使う。
+    positive = positive_ref or ["4", 0]
+    negative = negative_ref or ["5", 0]
     if spec and spec.get("base") == "flux2":
         width, height = sampler_size(spec)
         graph["28"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}}
@@ -2241,8 +2634,8 @@ def add_sampler(
             "class_type": "CFGGuider",
             "inputs": {
                 "model": model_ref,
-                "positive": ["4", 0],
-                "negative": ["5", 0],
+                "positive": positive,
+                "negative": negative,
                 "cfg": spec.get("cfg", FLUX2_DISTILLED["cfg"]),
             },
         }
@@ -2277,7 +2670,7 @@ def add_sampler(
                 "sampler_name": "euler",
                 "scheduler": "simple",
                 "positive": ["25", 0],
-                "negative": ["5", 0],
+                "negative": negative,
                 "latent_image": latent_ref,
                 "denoise": denoise,
             },
@@ -2307,8 +2700,8 @@ def add_sampler(
             "cfg": cfg,
             "sampler_name": sampler_name,
             "scheduler": scheduler,
-            "positive": ["4", 0],
-            "negative": ["5", 0],
+            "positive": positive,
+            "negative": negative,
             "latent_image": latent_ref,
             "denoise": denoise,
         },
@@ -2370,6 +2763,62 @@ def build_create(spec: dict, prefix: str) -> dict:
     return graph
 
 
+def build_couple(spec: dict, prefix: str) -> dict:
+    # 2人モード: Saya Couple で画面を左右に分け、属性の混ざりを防ぐ。
+    graph, model_ref = model_nodes(spec["checkpoint"], spec["loras"], spec.get("base", "sdxl"), spec.get("unet"))
+    clip = prompt_clip(graph)
+    graph["6"] = {
+        "class_type": "EmptyLatentImage",
+        "inputs": {
+            "width": spec["draw_width"],
+            "height": spec["draw_height"],
+            "batch_size": spec["count"],
+        },
+    }
+    graph["40"] = {"class_type": "CLIPTextEncode", "inputs": {"text": spec["prompt"], "clip": clip}}
+    graph["42"] = {"class_type": "CLIPTextEncode", "inputs": {"text": spec["prompt_p1"], "clip": clip}}
+    graph["43"] = {"class_type": "CLIPTextEncode", "inputs": {"text": spec["prompt_p2"], "clip": clip}}
+    graph["44"] = {"class_type": "CLIPTextEncode", "inputs": {"text": spec["negative"], "clip": clip}}
+    graph["45"] = {
+        "class_type": "SayaSplitMask",
+        "inputs": {
+            "direction": "vertical",
+            "split": spec["split"],
+            "blur": 0.0,
+            "swap": spec["swap"],
+            "latent": ["6", 0],
+        },
+    }
+    couple_inputs: dict = {
+        "model_1": model_ref,
+        "clip": clip,
+        "mask_1": ["45", 0],
+        "mask_2": ["45", 1],
+        "pos_1": ["42", 0],
+        "neg_1": ["44", 0],
+        "pos_2": ["43", 0],
+        "neg_2": ["44", 0],
+        "strength_1": 1.0,
+        "strength_2": 1.0,
+        "main": ["40", 0],
+        "solo": False,
+        "ownership": "static_split",
+    }
+    if spec.get("prompt_action"):
+        graph["41"] = {"class_type": "CLIPTextEncode", "inputs": {"text": spec["prompt_action"], "clip": clip}}
+        couple_inputs["action"] = ["41", 0]
+    graph["46"] = {"class_type": "SayaMultiCouple", "inputs": couple_inputs}
+    add_sampler(graph, ["46", 0], spec["seed"], ["6", 0], 1, spec, positive_ref=["46", 2], negative_ref=["46", 3])
+    add_save(
+        graph,
+        ["8", 0],
+        (spec["draw_width"], spec["draw_height"]),
+        (spec["out_width"], spec["out_height"]),
+        prefix,
+    )
+    return graph
+
+
 def build_vary(spec: dict, prefix: str) -> dict:
     graph, model_ref = model_nodes(spec["checkpoint"], spec["loras"], spec.get("base", "sdxl"), spec.get("unet"))
     add_prompts(graph, spec["prompt"], spec["negative"], spec.get("base", "sdxl"), (spec.get("unet") or {}).get("distilled", True))
@@ -2397,6 +2846,223 @@ def build_vary(spec: dict, prefix: str) -> dict:
         prefix,
     )
     return graph
+
+
+def _face_detect_session():
+    global _face_session
+    with _face_session_lock:
+        if _face_session is None:
+            import onnxruntime as ort
+
+            _face_session = ort.InferenceSession(
+                str(FACE_DETECT_MODEL_PATH), providers=["CPUExecutionProvider"]
+            )
+        return _face_session
+
+
+def detect_anime_faces(image_rgb) -> list[tuple[int, int, int, int]]:
+    """アニメ顔の検出（deepghs/anime_face_detection v1.4_n）。(x, y, w, h) を面積の大きい順に返す。"""
+    import cv2
+    import numpy as np
+
+    height, width = image_rgb.shape[:2]
+    size = 640
+    scale = min(size / width, size / height)
+    new_w = int(round(width * scale))
+    new_h = int(round(height * scale))
+    resized = cv2.resize(image_rgb, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+    canvas = np.full((size, size, 3), 114, dtype=np.uint8)
+    dx = (size - new_w) // 2
+    dy = (size - new_h) // 2
+    canvas[dy:dy + new_h, dx:dx + new_w] = resized
+    blob = (canvas.astype(np.float32) / 255.0).transpose(2, 0, 1)[None]
+    session = _face_detect_session()
+    output = session.run(None, {session.get_inputs()[0].name: blob})[0]
+    pred = output[0].T
+    scores = pred[:, 4]
+    keep_mask = scores > FACE_DETECT_THRESHOLD
+    pred = pred[keep_mask]
+    scores = scores[keep_mask]
+    if len(pred) == 0:
+        return []
+    cx, cy, bw, bh = pred[:, 0], pred[:, 1], pred[:, 2], pred[:, 3]
+    boxes = np.stack([cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2], axis=1)
+    # 簡易 NMS
+    areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
+    order = scores.argsort()[::-1]
+    picked: list[int] = []
+    while order.size > 0:
+        i = int(order[0])
+        picked.append(i)
+        rest = order[1:]
+        if rest.size == 0:
+            break
+        xx1 = np.maximum(boxes[i, 0], boxes[rest, 0])
+        yy1 = np.maximum(boxes[i, 1], boxes[rest, 1])
+        xx2 = np.minimum(boxes[i, 2], boxes[rest, 2])
+        yy2 = np.minimum(boxes[i, 3], boxes[rest, 3])
+        inter = np.maximum(0, xx2 - xx1) * np.maximum(0, yy2 - yy1)
+        iou = inter / (areas[i] + areas[rest] - inter + 1e-9)
+        order = rest[iou <= 0.45]
+    found = []
+    for i in picked:
+        x1 = (boxes[i, 0] - dx) / scale
+        y1 = (boxes[i, 1] - dy) / scale
+        x2 = (boxes[i, 2] - dx) / scale
+        y2 = (boxes[i, 3] - dy) / scale
+        found.append((
+            max(0, int(round(x1))),
+            max(0, int(round(y1))),
+            max(1, int(round(x2 - x1))),
+            max(1, int(round(y2 - y1))),
+        ))
+    found.sort(key=lambda box: box[2] * box[3], reverse=True)
+    return found
+
+
+def face_refine_spec(spec: dict, source: str, width: int, height: int) -> dict:
+    """元の生成 spec から、顔の切り出し用の img2img spec を作る。"""
+    refined = dict(spec)
+    prompt = str(spec.get("prompt") or "")
+    if "detailed eyes" not in prompt:
+        prompt = (prompt + FACE_REFINE_EYE_SUFFIX)[:4000]
+    refined.update({
+        "prompt": prompt,
+        "seed": (int(spec.get("seed") or 0) + 101) % (2 ** 32),
+        "count": 1,
+        "width": width,
+        "height": height,
+        "out_width": width,
+        "out_height": height,
+        "draw_width": width,
+        "draw_height": height,
+        "source": source,
+        "denoise": FACE_REFINE_DENOISE,
+    })
+    return refined
+
+
+def wait_comfy_history(prompt_id: str, timeout: float = 300.0) -> dict | None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            history = comfy_json("GET", "/history/" + urllib.parse.quote(prompt_id), timeout=10)
+        except RuntimeError:
+            history = {}
+        item = history.get(prompt_id)
+        if item:
+            status = item.get("status") or {}
+            if status.get("status_str") == "error":
+                return None
+            if status.get("completed"):
+                return item
+        time.sleep(2)
+    return None
+
+
+def refine_image_faces(path: Path, spec: dict) -> bool:
+    """生成済み画像の一番大きな顔を描き直して貼り戻す。飛ばした場合は False。"""
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFilter
+    from PIL.PngImagePlugin import PngInfo
+
+    if not FACE_DETECT_MODEL_PATH.is_file():
+        return False
+    image = Image.open(path).convert("RGB")
+    saved_info = {key: value for key, value in image.info.items() if isinstance(value, str)}
+    width, height = image.size
+    boxes = detect_anime_faces(np.asarray(image))
+    if not boxes:
+        return False
+    x, y, w, h = boxes[0]
+    # 顔の約 2 倍の範囲（片側に顔の半分ずつの余白）を切り出す。
+    cx0 = max(0, x - w // 2) // 8 * 8
+    cy0 = max(0, y - h // 2) // 8 * 8
+    cx1 = min(width, (min(width, x + w + w // 2) + 7) // 8 * 8)
+    cy1 = min(height, (min(height, y + h + h // 2) + 7) // 8 * 8)
+    crop_w, crop_h = cx1 - cx0, cy1 - cy0
+    if crop_w < 64 or crop_h < 64:
+        return False
+    crop = image.crop((cx0, cy0, cx1, cy1))
+    scale = FACE_REFINE_TARGET_SIDE / max(crop_w, crop_h)
+    if scale > 1.0:
+        draw_w = max(64, int(round(crop_w * scale / 8)) * 8)
+        draw_h = max(64, int(round(crop_h * scale / 8)) * 8)
+    else:
+        draw_w, draw_h = crop_w, crop_h
+    work = crop.resize((draw_w, draw_h), Image.Resampling.LANCZOS) if (draw_w, draw_h) != (crop_w, crop_h) else crop
+    refine_dir = OUTPUT_DIR / "muse" / "refine"
+    refine_dir.mkdir(parents=True, exist_ok=True)
+    crop_path = refine_dir / f"facecrop_{uuid.uuid4().hex[:12]}.png"
+    work.save(crop_path)
+    refined_path: Path | None = None
+    try:
+        annotation = f"muse/refine/{crop_path.name} [output]"
+        graph = build_vary(face_refine_spec(spec, annotation, draw_w, draw_h), "muse/refine")
+        result = comfy_json("POST", "/prompt", {"prompt": graph, "client_id": CLIENT_ID})
+        refine_prompt_id = result.get("prompt_id")
+        if not refine_prompt_id or result.get("node_errors"):
+            return False
+        item = wait_comfy_history(refine_prompt_id)
+        if item is None:
+            return False
+        for node in (item.get("outputs") or {}).values():
+            for image_info in node.get("images") or []:
+                filename = image_info.get("filename") or ""
+                if filename and Path(filename).name == filename:
+                    refined_path = OUTPUT_DIR / (image_info.get("subfolder") or "") / filename
+        if refined_path is None or not refined_path.is_file():
+            return False
+        refined = Image.open(refined_path).convert("RGB").resize((crop_w, crop_h), Image.Resampling.LANCZOS)
+        feather = max(8, min(crop_w, crop_h) // 10)
+        mask = Image.new("L", (crop_w, crop_h), 0)
+        ImageDraw.Draw(mask).rectangle([feather, feather, crop_w - feather, crop_h - feather], fill=255)
+        mask = mask.filter(ImageFilter.GaussianBlur(feather / 2))
+        image.paste(refined, (cx0, cy0), mask)
+        if path.suffix.lower() == ".png" and saved_info:
+            pnginfo = PngInfo()
+            for key, value in saved_info.items():
+                pnginfo.add_text(key, value)
+            image.save(path, pnginfo=pnginfo)
+        else:
+            image.save(path)
+        return True
+    finally:
+        crop_path.unlink(missing_ok=True)
+        if refined_path is not None:
+            refined_path.unlink(missing_ok=True)
+
+
+def run_face_refine(prompt_id: str) -> None:
+    with _refine_lock:
+        entry = _refine_jobs.get(prompt_id)
+    if entry is None:
+        return
+    try:
+        for image_path in entry.get("images") or []:
+            try:
+                refine_image_faces(Path(image_path), entry["spec"])
+            except Exception as error:  # リファインの失敗で生成全体は落とさない。
+                print(f"顔リファインを飛ばしました: {error}", flush=True)
+    finally:
+        with _refine_lock:
+            entry["state"] = "done"
+
+
+def face_refine_pending(prompt_id: str, images: list) -> bool:
+    """顔リファインの対象ジョブで、まだ終わっていなければ True。初回に裏で始める。"""
+    with _refine_lock:
+        entry = _refine_jobs.get(prompt_id)
+        if entry is None:
+            return False
+        if entry["state"] == "done":
+            _refine_jobs.pop(prompt_id, None)
+            return False
+        if entry["state"] == "waiting":
+            entry["state"] = "running"
+            entry["images"] = [image["path"] for image in images]
+            threading.Thread(target=run_face_refine, args=(prompt_id,), daemon=True).start()
+        return True
 
 
 def write_expand_context(source: Path, layout: dict[str, int]) -> str:
@@ -2522,13 +3188,18 @@ def build_graph(
     for_muse: bool = False,
 ) -> tuple[dict, int, tuple[int, int]]:
     mode = str(body.get("mode") or "create")
-    if mode not in {"create", "vary", "expand"}:
+    if mode not in {"create", "vary", "expand", "couple"}:
         raise ValueError("操作を確認してください。")
     spec = generation_inputs(body, mode, fill_negative=fill_negative, for_muse=for_muse)
+    if extras is not None:
+        # 顔リファイン用に spec を呼び出し側へ渡す（begin_generation が取り除くので応答には出ない）。
+        extras["_spec"] = spec
     if mode == "vary":
         graph = build_vary(spec, prefix)
     elif mode == "expand":
         graph = build_expand(spec, prefix)
+    elif mode == "couple":
+        graph = build_couple(spec, prefix)
     else:
         graph = build_create(spec, prefix)
     if extras is not None:
@@ -3027,6 +3698,10 @@ def job_status(prompt_id: str) -> dict:
     videos = videos + extra_videos
     if not images and not videos and not status.get("completed"):
         return running_status(prompt_id, known)
+    if images and face_refine_pending(prompt_id, images):
+        with _jobs_lock:
+            _stage[prompt_id] = "顔を整えています"
+        return running_status(prompt_id, known)
     finish_job(prompt_id)
     folders = {image["subfolder"] for image in images}
     saved_dir = OUTPUT_DIR / folders.pop() if len(folders) == 1 else OUTPUT_DIR
@@ -3168,6 +3843,55 @@ class StudioHandler(BaseHTTPRequestHandler):
             data = path.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if parsed.path == "/api/creator/works":
+            if not self.from_studio_get():
+                self.send_json({"error": "この操作は Atelier R の画面からだけ受け付けます。"}, status=403)
+                return
+            query = urllib.parse.parse_qs(parsed.query)
+            try:
+                offset = max(0, int((query.get("offset") or ["0"])[0]))
+                limit = max(1, min(60, int((query.get("limit") or ["30"])[0])))
+            except ValueError:
+                offset, limit = 0, 30
+            self.send_json(creator_works(
+                (query.get("creator") or [""])[0], offset, limit,
+                (query.get("checkpoint") or [""])[0], (query.get("lora") or [""])[0]))
+            return
+        if parsed.path == "/api/creator/work":
+            if not self.from_studio_get():
+                self.send_json({"error": "この操作は Atelier R の画面からだけ受け付けます。"}, status=403)
+                return
+            query = urllib.parse.parse_qs(parsed.query)
+            detail = creator_work_detail((query.get("filename") or [""])[0])
+            if detail is None:
+                self.send_json({"error": "作品が見つかりませんでした。"}, status=404)
+                return
+            self.send_json(detail)
+            return
+        if parsed.path == "/api/creator/models":
+            if not self.from_studio_get():
+                self.send_json({"error": "この操作は Atelier R の画面からだけ受け付けます。"}, status=403)
+                return
+            self.send_json(creator_models())
+            return
+        if parsed.path == "/api/creator/thumb":
+            query = urllib.parse.parse_qs(parsed.query)
+            try:
+                width = int((query.get("w") or ["480"])[0])
+            except ValueError:
+                width = 480
+            found = creator_thumb((query.get("filename") or [""])[0], width)
+            if found is None:
+                self.send_error(404)
+                return
+            data, content_type = found
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -3598,6 +4322,13 @@ class StudioHandler(BaseHTTPRequestHandler):
             self.send_json({"error": "ワークフローを開始できませんでした。"}, status=502)
             return
         remember_job(prompt_id, seed, "muse" if for_muse else "studio", token)
+        spec = extras.pop("_spec", None)
+        face_refine = body.get("face_refine")
+        if isinstance(face_refine, str):
+            face_refine = face_refine.strip().lower() in {"true", "1", "yes"}
+        if for_muse and spec is not None and face_refine and str(body.get("mode") or "create") == "create":
+            with _refine_lock:
+                _refine_jobs[prompt_id] = {"spec": spec, "state": "waiting", "images": []}
         payload = {"prompt_id": prompt_id, "seed": seed, "width": size[0], "height": size[1], **extras}
         if for_muse:
             payload["status_url"] = f"/api/agent/jobs/{prompt_id}"

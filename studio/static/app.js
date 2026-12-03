@@ -2172,6 +2172,7 @@ function setupTraining() {
   const keepNote = document.querySelector("#train-keep-note");
   const picked = new Set();
   const home = document.querySelector("#lora-home");
+  window.openLoraHome = () => { if (!home.open) home.setAttribute("open", ""); showLoraTab("history"); loadLoraHome().catch(() => {}); };
   const historyBoard = document.querySelector("#lora-history");
   const taskBoard = document.querySelector("#lora-tasks");
   const madeBoard = document.querySelector("#lora-made");
@@ -3312,3 +3313,579 @@ function setupTraining() {
   paintGoal();
   pollTrain();
 }
+
+/* ==== トップ／モデル／クリエイター（疑似SeaArt）2026-12-03 追加 ==== */
+(function setupHub() {
+  if (location.pathname === "/lora") return;
+  const q = (s) => document.querySelector(s);
+  const CREATORS = [
+    { key: "olivia", name: "オリヴィア・フォン・エクレシア", handle: "@olivia", lv: "Lv.12", badge: "AI秘書",
+      avatar: "/olivia-preview.png", avatarLora: "",
+      bio: "エクレシア領の令嬢で、亮太様専属のAI秘書。このアトリエで日々の絵を描いています。" },
+    { key: "eleanor", name: "エレノア", handle: "@eleanor", lv: "Lv.10", badge: "情報担当",
+      avatar: "", avatarLora: "eleanor_character_e07.safetensors",
+      bio: "オリヴィアの幼い頃からの付き人で、情報収集と裏取りの担当。眼鏡と青いドレスが目印です。" },
+    { key: "sophia", name: "ソフィア", handle: "@sophia", lv: "Lv.8", badge: "見習い",
+      avatar: "", avatarLora: "sophia_character_e07.safetensors",
+      bio: "エクレシア家の見習い。台本づくりと下準備を担当しています。" },
+  ];
+  const STYLE_LORAS = [
+    "Milkystyle.safetensors", "[Artist] noxtwice Geekpower.safetensors",
+    "illustrious_flat_color_v2.safetensors", "fgd428FoggydayStyle_v1.safetensors",
+    "re4lity.safetensors", "SimpleLine-v1.safetensors", "Mika.safetensors", "terad4_style.safetensors",
+  ];
+  const APPS = [
+    { mark: "画", name: "生成する", desc: "文章から絵を作る", view: "create" },
+    { mark: "学", name: "LoRA学習", desc: "データセットで学習する", view: "lora" },
+    { mark: "人", name: "クリエイター", desc: "3人の作品とプロフィール", view: "creator" },
+    { mark: "型", name: "モデル一覧", desc: "CheckpointとLoRAのカード", view: "models" },
+    { mark: "C", name: "ComfyUI", desc: "ノード画面をこのPCで開く", href: "http://localhost:8188" },
+    { mark: "B", name: "BEN3 切り抜き", desc: "ComfyUIのワークフローで開く", href: "http://localhost:8188" },
+    { mark: "S", name: "See-through", desc: "ComfyUIのワークフローで開く", href: "http://localhost:8188" },
+    { mark: "Q", name: "Qwen-Image-Edit", desc: "ComfyUIのワークフローで開く", href: "http://localhost:8188" },
+    { mark: "Sea", name: "SeaArt", desc: "オリヴィアのSeaArtページ", href: "https://www.seaart.ai/user/13350257add7eef8a74d837661071ccf" },
+    { mark: "n", name: "note", desc: "くろまるの記事一覧", href: "https://note.com/alphascript" },
+    { mark: "X", name: "X", desc: "@kuromaru_web", href: "https://x.com/kuromaru_web" },
+    { mark: "A", name: "Alpha Script", desc: "ブログ", href: "https://alphascript.jp/" },
+  ];
+  let modelsData = null;
+  let modelsPromise = null;
+  let currentCreator = "olivia";
+  let creatorTab = "works";
+  let creatorOffset = 0;
+  let creatorTotal = 0;
+  let currentWork = null;
+  const PAGE = 30;
+
+  function pseudo(seedText, base, spread) {
+    let h = 0;
+    const text = String(seedText || "");
+    for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) >>> 0;
+    return base + (spread > 0 ? h % spread : 0);
+  }
+  function fmt(n) {
+    if (n === null || n === undefined) return "—";
+    const num = Number(n);
+    if (!Number.isFinite(num)) return "—";
+    if (num >= 10000) return (num / 1000).toFixed(1).replace(/\.0$/, "") + "K";
+    return num.toLocaleString("ja-JP");
+  }
+  async function api(path) {
+    const response = await fetch(path);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "読み込みに失敗しました。");
+    return data;
+  }
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  /* ---- ビュー切替 ---- */
+  const VIEWS = ["top", "create", "lora", "models", "creator"];
+  function setView(name) {
+    if (!VIEWS.includes(name)) name = "top";
+    document.body.dataset.view = name;
+    q("#view-top").hidden = name !== "top";
+    q("#view-models").hidden = name !== "models";
+    q("#view-creator").hidden = name !== "creator";
+    document.querySelectorAll("[data-nav]").forEach((button) => {
+      button.setAttribute("aria-pressed", String(button.dataset.nav === name));
+    });
+    const trainBtn = q("#train-open");
+    if (trainBtn) trainBtn.setAttribute("aria-pressed", String(name === "lora"));
+    if (name === "lora") {
+      if (typeof window.openLoraHome === "function") window.openLoraHome();
+      else q("#lora-home").setAttribute("open", "");
+    } else {
+      q("#lora-home").removeAttribute("open");
+    }
+    if (name === "top") loadTop().catch(() => {});
+    if (name === "models") loadModels().catch(() => {});
+    if (name === "creator") loadCreator().catch(() => {});
+    const sel = name === "top" ? "#view-top" : name === "models" ? "#view-models" : name === "creator" ? "#view-creator" : "";
+    if (sel) q(sel).scrollTop = 0;
+  }
+  document.querySelectorAll("[data-nav]").forEach((button) => {
+    button.addEventListener("click", () => setView(button.dataset.nav));
+  });
+  const trainOpen = q("#train-open");
+  if (trainOpen) {
+    const clone = trainOpen.cloneNode(true);
+    trainOpen.replaceWith(clone);
+    clone.addEventListener("click", () => setView("lora"));
+  }
+
+  /* ---- 作品グリッドと詳細 ---- */
+  function workCard(work) {
+    const card = el("button", "work-card");
+    card.type = "button";
+    const img = el("img", "work-thumb");
+    img.loading = "lazy";
+    img.alt = "";
+    img.src = `/api/creator/thumb?filename=${encodeURIComponent(work.filename)}&w=480`;
+    const title = el("span", "work-title", work.prompt ? work.prompt.slice(0, 60) : work.filename);
+    const meta = el("span", "work-meta", `♥ ${fmt(pseudo(work.filename + "like", 40, 900))}　★ ${fmt(pseudo(work.filename + "fav", 5, 300))}`);
+    card.append(img, title, meta);
+    card.addEventListener("click", () => openWork(work.filename));
+    return card;
+  }
+  function fillWorks(container, works, append) {
+    if (!append) container.replaceChildren();
+    works.forEach((work) => container.append(workCard(work)));
+  }
+  function factRow(label, value) {
+    const wrap = el("div", "fact-row");
+    wrap.append(el("dt", "", label), el("dd", "", value === null || value === undefined || value === "" ? "—" : String(value)));
+    return wrap;
+  }
+  async function openWork(filename) {
+    const dialog = q("#work-detail");
+    q("#work-note").textContent = "読み込んでいます…";
+    if (!dialog.open) dialog.showModal();
+    try {
+      const d = await api(`/api/creator/work?filename=${encodeURIComponent(filename)}`);
+      currentWork = d;
+      q("#work-image").src = `/api/image?filename=${encodeURIComponent(d.filename)}`;
+      const names = (d.creators || []).map((key) => {
+        const c = CREATORS.find((entry) => entry.key === key);
+        return c ? `${c.name} ${c.handle}` : key;
+      });
+      q("#work-creator").textContent = names.length ? names.join(" / ") : "Atelier R";
+      const ckpt = checkpointItems.find((item) => item.id === d.checkpoint);
+      const facts = q("#work-facts");
+      facts.replaceChildren(
+        factRow("作成日時", d.created ? new Date(d.created * 1000).toLocaleString("ja-JP") : ""),
+        factRow("画像サイズ", d.width && d.height ? `${d.width}×${d.height}` : ""),
+        factRow("モデル", ckpt ? ckpt.name : d.checkpoint),
+        factRow("LoRA", (d.loras || []).length
+          ? d.loras.map((item) => {
+              const info = loraById(item.id);
+              return `${info ? info.name : item.id}（強さ ${Number(item.strength).toFixed(1)}）`;
+            }).join("、")
+          : "なし"),
+        factRow("シード", d.seed),
+        factRow("ステップ", d.steps),
+        factRow("CFG", d.cfg),
+        factRow("サンプラー", d.sampler)
+      );
+      q("#work-prompt").textContent = d.prompt || "（プロンプトを読み取れませんでした）";
+      q("#work-negative").textContent = d.negative || "（なし）";
+      const missing = (d.loras || []).filter((item) => !loraById(item.id)).map((item) => item.id);
+      q("#work-note").textContent = missing.length
+        ? `今は無い LoRA（${missing.join("、")}）は、読み込みから外れます。`
+        : "";
+    } catch (error) {
+      q("#work-note").textContent = error.message;
+    }
+  }
+  q("#work-close").addEventListener("click", () => q("#work-detail").close());
+  q("#work-scrim").addEventListener("click", () => q("#work-detail").close());
+  q("#work-create").addEventListener("click", () => {
+    const d = currentWork;
+    if (!d) return;
+    const settings = {
+      checkpoint: checkpointItems.some((item) => item.id === d.checkpoint) ? d.checkpoint : checkpointSelect.value,
+      loras: (d.loras || []).filter((item) => loraById(item.id)).map((item) => ({ id: item.id, strength: Number(item.strength) })),
+      prompt: d.prompt || "",
+      negative: d.negative || DEFAULT_NEGATIVE,
+      ratio: "custom",
+      width: d.width || 768,
+      height: d.height || 1344,
+      count: 1,
+      steps: d.steps || 28,
+      seed: d.seed,
+    };
+    q("#work-detail").close();
+    applySettings(settings);
+    setView("create");
+    statusLine.classList.remove("error");
+    statusLine.textContent = "作品の設定を読み込みました。「生成する」で同じ条件から作れます。";
+  });
+
+  /* ---- モデルカード ---- */
+  function loadModelsData() {
+    if (!modelsPromise) {
+      modelsPromise = api("/api/creator/models").then((data) => {
+        modelsData = data;
+        CREATORS.forEach((creator) => {
+          if (!creator.avatar && creator.avatarLora) {
+            const info = (data.loras || []).find((item) => item.id === creator.avatarLora);
+            if (info && info.preview) creator.avatar = info.preview;
+          }
+        });
+        return data;
+      });
+    }
+    return modelsPromise;
+  }
+  const BASE_SHORT = { sdxl: "XL", flux: "FLUX", flux2: "FLUX.2", sd3: "SD3", sd2: "SD2", sd15: "SD1.5" };
+  function modelAuthor(item, kind) {
+    if (kind === "loras") {
+      const lower = String(item.id || "").toLowerCase();
+      for (const creator of CREATORS) if (lower.startsWith(creator.key)) return creator;
+    }
+    return CREATORS[0];
+  }
+  function modelCard(item, kind) {
+    const card = el("div", "model-card2");
+    card._item = item;
+    card._kind = kind;
+    card.dataset.modelId = item.id || "";
+    const thumb = el("div", "model-thumb");
+    if (item.preview) {
+      const img = el("img");
+      img.loading = "lazy";
+      img.alt = "";
+      img.src = item.preview;
+      thumb.append(img);
+    } else {
+      thumb.append(el("span", "tile-fallback", (item.name || "?").slice(0, 2)));
+    }
+    const kindLabel = kind === "loras" ? "LoRA" : "Checkpoint";
+    const baseShort = BASE_SHORT[baseOf(item)] || "";
+    thumb.append(el("span", "kind-badge " + (kind === "loras" ? "is-lora" : "is-ckpt"), baseShort ? `${kindLabel} | ${baseShort}` : kindLabel));
+    if (item.source === "civitai") thumb.append(el("span", "kind-badge is-civitai", "Civitai"));
+    if (item.downloaded === false) thumb.append(el("span", "kind-badge is-nodl", "未DL"));
+    const body = el("div", "model-body");
+    body.append(el("strong", "model-name", item.name || item.id));
+    const desc = kind === "loras"
+      ? ((item.triggers || []).slice(0, 3).join(", ") || "トリガーなし")
+      : `${baseLabel(baseOf(item))} / 基礎モデル`;
+    body.append(el("span", "model-desc", desc));
+    const rate = (pseudo(item.id + "rate", 38, 12) / 10).toFixed(1);
+    body.append(el("span", "model-rate", `★ ${rate}`));
+    const author = modelAuthor(item, kind);
+    const authorRow = el("span", "model-author");
+    if (author.avatar) {
+      const av = el("img", "model-author-avatar");
+      av.alt = "";
+      av.src = author.avatar;
+      authorRow.append(av);
+    }
+    authorRow.append(el("span", "", author.name));
+    body.append(authorRow);
+    const metaText = `使用 ${fmt(item.uses)} 回　♥ ${fmt(pseudo(item.id + "fav", 10, 800))}` + (item.civitai_version_id ? "　Civitai掲載" : "");
+    const meta = el("span", "model-meta", metaText);
+    body.append(meta);
+    if (item.url) {
+      const link = el("a", "model-link", "詳細");
+      link.href = item.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      body.append(link);
+    }
+    thumb.style.cursor = "pointer";
+    thumb.addEventListener("click", () => openModel(item, kind));
+    card.append(thumb, body);
+    return card;
+  }
+
+  let currentModel = null;
+  function modelMainButton(item, kind, btn) {
+    /* 主ボタン: DL済み（ローカル）→「創作」、未DL（Civitai由来）→「DLする」。DL完了後は「創作」に切り替わる設計。 */
+    if (item.downloaded === false) {
+      btn.textContent = "DLする";
+      btn.onclick = () => { q("#model-note").textContent = "Civitai からのダウンロードは第3弾で有効になります。"; };
+      return;
+    }
+    btn.textContent = "創作";
+    btn.onclick = () => createFromModel(item, kind);
+  }
+  function createFromModel(item, kind) {
+    q("#model-detail").close();
+    if (kind === "checkpoints") {
+      if (checkpointItems.some((entry) => entry.id === item.id)) {
+        checkpointSelect.value = item.id;
+        renderCheckpointCurrent();
+      }
+      setView("create");
+      statusLine.classList.remove("error");
+      statusLine.textContent = `${item.name} を基礎モデルに選びました。`;
+    } else {
+      setView("create");
+      if (typeof window.chooseLoraForCreate === "function") window.chooseLoraForCreate(item.id, item.name);
+    }
+  }
+  async function openModel(item, kind) {
+    currentModel = { item, kind };
+    const dialog = q("#model-detail");
+    q("#model-title").textContent = item.name || item.id;
+    const badge = q("#model-kind-badge");
+    const baseShort = BASE_SHORT[baseOf(item)] || "";
+    badge.textContent = (kind === "loras" ? "LoRA" : "Checkpoint") + (baseShort ? ` | ${baseShort}` : "");
+    badge.className = "kind-badge static " + (kind === "loras" ? "is-lora" : "is-ckpt");
+    const sample = q("#model-sample-img");
+    if (item.preview) { sample.src = item.preview; sample.hidden = false; } else { sample.removeAttribute("src"); sample.hidden = true; }
+    const versions = q("#model-versions");
+    versions.replaceChildren();
+    const pill = el("button", "chip", item.source === "civitai" ? "Civitai" : "ローカル");
+    pill.type = "button";
+    pill.setAttribute("aria-pressed", "true");
+    versions.append(pill);
+    const stats = q("#model-stats");
+    stats.replaceChildren();
+    [["使用数", fmt(item.uses)], ["お気に入り", fmt(pseudo(item.id + "fav", 10, 800))], ["DL数", item.downloaded === false ? "0" : "DL済み"]].forEach(([label, value]) => {
+      const stat = el("div", "stat");
+      stat.append(el("b", "", value), el("span", "", label));
+      stats.append(stat);
+    });
+    q("#model-rate").textContent = `★ ${(pseudo(item.id + "rate", 38, 12) / 10).toFixed(1)}`;
+    const author = modelAuthor(item, kind);
+    const authorBox = q("#model-author");
+    authorBox.replaceChildren();
+    if (author.avatar) {
+      const av = el("img", "creator-card-avatar");
+      av.alt = "";
+      av.src = author.avatar;
+      authorBox.append(av);
+    }
+    authorBox.append(el("strong", "", author.name), el("span", "hint", author.handle), el("span", "creator-card-bio", author.bio));
+    q("#model-desc").textContent = kind === "loras"
+      ? "このアトリエで使える LoRA です。トリガーワードをプロンプトに入れると、覚えた特徴が出ます。"
+      : "このアトリエの基礎モデル（Checkpoint）です。生成の土台になります。";
+    const triggers = q("#model-triggers");
+    triggers.replaceChildren();
+    (item.triggers || []).forEach((word) => triggers.append(el("span", "mini-chip", word)));
+    if (!(item.triggers || []).length) triggers.append(el("span", "hint", "トリガーワードはありません。"));
+    const facts = q("#model-facts");
+    facts.replaceChildren(
+      factRow("種類", kind === "loras" ? "LoRA" : "Checkpoint"),
+      factRow("ベース", baseLabel(baseOf(item))),
+      factRow("ファイル", item.id),
+      factRow("入手元", item.source === "civitai" ? "Civitai" : "ローカル"),
+      factRow("Civitai model id", item.civitai_model_id || ""),
+      factRow("Civitai version id", item.civitai_version_id || "")
+    );
+    if (item.url) {
+      const row = el("div", "fact-row");
+      const dd = el("dd");
+      const link = el("a", "model-link", item.url);
+      link.href = item.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      dd.append(link);
+      row.append(el("dt", "", "出典"), dd);
+      facts.append(row);
+    }
+    modelMainButton(item, kind, q("#model-main-btn"));
+    q("#model-note").textContent = "";
+    if (!dialog.open) dialog.showModal();
+    const worksBox = q("#model-works");
+    worksBox.replaceChildren();
+    q("#model-works-note").textContent = "読み込んでいます…";
+    try {
+      const param = kind === "loras" ? `lora=${encodeURIComponent(item.id)}` : `checkpoint=${encodeURIComponent(item.id)}`;
+      const data = await api(`/api/creator/works?${param}&limit=12`);
+      fillWorks(worksBox, data.works || []);
+      q("#model-works-note").textContent = (data.works || []).length ? "" : "このモデルで作った作品は、まだ見つかりませんでした。";
+    } catch (error) {
+      q("#model-works-note").textContent = error.message;
+    }
+  }
+  q("#model-close").addEventListener("click", () => q("#model-detail").close());
+  q("#model-scrim").addEventListener("click", () => q("#model-detail").close());
+
+  function creatorModels(key) {
+    if (!modelsData) return [];
+    const loras = modelsData.loras || [];
+    if (key === "olivia") {
+      return loras.filter((item) =>
+        item.id.toLowerCase().startsWith("olivia") || STYLE_LORAS.includes(item.id));
+    }
+    return loras.filter((item) => item.id.toLowerCase().startsWith(key));
+  }
+
+  /* ---- トップ ---- */
+  let topLoaded = false;
+  async function loadTop() {
+    if (topLoaded) return;
+    topLoaded = true;
+    const worksBox = q("#top-works");
+    try {
+      const data = await api("/api/creator/works?limit=18");
+      fillWorks(worksBox, data.works || []);
+      q("#top-works-note").textContent = data.building && !(data.works || []).length
+        ? "作品を読み込んでいます。少し待ってから開き直してください。"
+        : "";
+    } catch (error) {
+      q("#top-works-note").textContent = error.message;
+    }
+    const apps = q("#top-apps");
+    apps.replaceChildren();
+    APPS.forEach((app) => {
+      const tile = el(app.href ? "a" : "button", "app-tile");
+      if (app.href) {
+        tile.href = app.href;
+        tile.target = "_blank";
+        tile.rel = "noopener noreferrer";
+      } else {
+        tile.type = "button";
+        tile.addEventListener("click", () => setView(app.view));
+      }
+      tile.append(el("span", "app-mark", app.mark), el("strong", "", app.name), el("span", "app-desc", app.desc));
+      apps.append(tile);
+    });
+    try {
+      const data = await loadModelsData();
+      const row = q("#top-models");
+      row.replaceChildren();
+      [...(data.checkpoints || []).slice(0, 6).map((item) => modelCard(item, "checkpoints")),
+       ...(data.loras || []).slice(0, 10).map((item) => modelCard(item, "loras"))].forEach((card) => row.append(card));
+      const more = el("button", "app-tile models-more", "すべて見る");
+      more.type = "button";
+      more.addEventListener("click", () => setView("models"));
+      row.append(more);
+    } catch (error) {
+      q("#top-models").textContent = error.message;
+    }
+    const creatorsBox = q("#top-creators");
+    creatorsBox.replaceChildren();
+    for (const creator of CREATORS) {
+      const card = el("div", "creator-card");
+      const img = el("img", "creator-card-avatar");
+      img.alt = "";
+      if (creator.avatar) img.src = creator.avatar;
+      const count = el("span", "hint", "作品 …");
+      api(`/api/creator/works?creator=${creator.key}&limit=1`).then((data) => {
+        count.textContent = `作品 ${fmt(data.total)} 点`;
+      }).catch(() => { count.textContent = ""; });
+      const open = el("button", "", "ページを開く");
+      open.type = "button";
+      open.addEventListener("click", () => { currentCreator = creator.key; setView("creator"); });
+      card.append(img, el("strong", "", creator.name), el("span", "hint", creator.handle), el("span", "creator-card-bio", creator.bio), count, open);
+      creatorsBox.append(card);
+    }
+  }
+
+  /* ---- モデルビュー ---- */
+  let modelsLoaded = false;
+  let modelsFilter = "all";
+  async function loadModels() {
+    const data = await loadModelsData();
+    const grid = q("#models-grid");
+    grid.replaceChildren();
+    const show = (items, kind) => items.forEach((item) => grid.append(modelCard(item, kind)));
+    if (modelsFilter === "all" || modelsFilter === "checkpoints") show(data.checkpoints || [], "checkpoints");
+    if (modelsFilter === "all" || modelsFilter === "loras") show(data.loras || [], "loras");
+    q("#models-note").textContent = data.ready ? "" : "ComfyUI の準備ができていないため、一覧が空のことがあります。";
+    modelsLoaded = true;
+  }
+  document.querySelectorAll("#models-filter .chip").forEach((button) => {
+    button.addEventListener("click", () => {
+      modelsFilter = button.dataset.filter;
+      document.querySelectorAll("#models-filter .chip").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+      loadModels().catch(() => {});
+    });
+  });
+
+  /* ---- クリエイタービュー ---- */
+  function renderCreatorSwitch() {
+    const box = q("#creator-switch");
+    box.replaceChildren();
+    CREATORS.forEach((creator) => {
+      const chip = el("button", "chip", creator.name);
+      chip.type = "button";
+      chip.setAttribute("aria-pressed", String(creator.key === currentCreator));
+      chip.addEventListener("click", () => {
+        currentCreator = creator.key;
+        creatorOffset = 0;
+        loadCreator().catch(() => {});
+      });
+      box.append(chip);
+    });
+  }
+  function renderCreatorHead(creator, coverSrc) {
+    const head = q("#creator-head");
+    head.replaceChildren();
+    const cover = el("div", "creator-cover");
+    if (coverSrc) {
+      const img = el("img");
+      img.alt = "";
+      img.src = coverSrc;
+      cover.append(img);
+    }
+    const main = el("div", "creator-main");
+    const avatar = el("img", "creator-avatar");
+    avatar.alt = "";
+    if (creator.avatar) avatar.src = creator.avatar;
+    const texts = el("div", "creator-texts");
+    const nameRow = el("div", "creator-name-row");
+    nameRow.append(el("h2", "creator-name", creator.name),
+      el("span", "mini-chip accent", creator.lv), el("span", "mini-chip", creator.badge),
+      el("span", "hint", creator.handle));
+    texts.append(nameRow, el("p", "creator-bio", creator.bio));
+    const balance = el("div", "balance-bar");
+    balance.append(el("span", "", "スタミナ ∞"), el("span", "", "クレジット ∞"));
+    texts.append(balance);
+    const stats = el("div", "stats-row");
+    [["フォロー", pseudo(creator.key + "fol", 120, 400)],
+     ["フォロワー", pseudo(creator.key + "fw", 800, 9000)],
+     ["お気に入り", pseudo(creator.key + "fv", 300, 4000)],
+     ["閲覧数", pseudo(creator.key + "vw", 5000, 90000)],
+     ["購読数", pseudo(creator.key + "sb", 40, 600)]].forEach(([label, value]) => {
+      const stat = el("div", "stat");
+      stat.append(el("b", "", fmt(value)), el("span", "", label));
+      stats.append(stat);
+    });
+    main.append(avatar, texts);
+    head.append(cover, main, stats);
+  }
+  async function loadCreator() {
+    renderCreatorSwitch();
+    const creator = CREATORS.find((entry) => entry.key === currentCreator) || CREATORS[0];
+    await loadModelsData().catch(() => {});
+    renderCreatorHead(creator, creator.avatar);
+    const mine = creatorModels(creator.key);
+    q("#creator-models-count").textContent = String(mine.length);
+    const modelsBox = q("#creator-models");
+    modelsBox.replaceChildren();
+    mine.forEach((item) => modelsBox.append(modelCard(item, "loras")));
+    paintCreatorTab();
+    creatorOffset = 0;
+    await loadCreatorWorks(false);
+  }
+  function paintCreatorTab() {
+    document.querySelectorAll("#creator-tabs .chip").forEach((button) => {
+      button.setAttribute("aria-pressed", String(button.dataset.ctab === creatorTab));
+    });
+    q("#creator-works").hidden = creatorTab !== "works";
+    q("#creator-more").hidden = creatorTab !== "works" || creatorOffset >= creatorTotal;
+    q("#creator-works-note").hidden = creatorTab !== "works";
+    q("#creator-models").hidden = creatorTab !== "models";
+  }
+  document.querySelectorAll("#creator-tabs .chip").forEach((button) => {
+    button.addEventListener("click", () => {
+      creatorTab = button.dataset.ctab;
+      paintCreatorTab();
+    });
+  });
+  async function loadCreatorWorks(append) {
+    const box = q("#creator-works");
+    try {
+      const data = await api(`/api/creator/works?creator=${currentCreator}&offset=${creatorOffset}&limit=${PAGE}`);
+      creatorTotal = data.total;
+      const works = data.works || [];
+      fillWorks(box, works, append);
+      creatorOffset += works.length;
+      q("#creator-works-count").textContent = String(creatorTotal);
+      q("#creator-works-note").textContent = data.building && !works.length
+        ? "作品を読み込んでいます。少し待ってから開き直してください。"
+        : (creatorTotal ? "" : "このクリエイターの LoRA で作った作品は、まだ見つかりませんでした。");
+      if (!append && works.length) {
+        const creator = CREATORS.find((entry) => entry.key === currentCreator) || CREATORS[0];
+        renderCreatorHead(creator, `/api/creator/thumb?filename=${encodeURIComponent(works[0].filename)}&w=960`);
+      }
+    } catch (error) {
+      q("#creator-works-note").textContent = error.message;
+    }
+    paintCreatorTab();
+  }
+  q("#creator-more").addEventListener("click", () => loadCreatorWorks(true).catch(() => {}));
+
+  const initial = location.hash.replace("#", "");
+  setView(VIEWS.includes(initial) ? initial : "top");
+  loadModelsData().catch(() => {});
+})();
