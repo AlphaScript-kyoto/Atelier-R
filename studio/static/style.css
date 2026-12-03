@@ -4734,3 +4734,33 @@ body[data-view="lora"] dialog#lora-home[open] {
 @media (min-width: 1100px) {
   #gallery.feed-img-mode { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
 }
+
+/* ---- 「選択」を生成フィードのツールバーへ統合（2026-12-04 toolbarfix） ----
+   #select-tools は position:fixed（top:18px / right:最大56px / z-index:30）で
+   画面右上に浮いていた。フィード列を最大1720px・中央寄せ＋ツールバーを
+   sticky 化した結果、表示スケーリング等で実効幅が小さい広画面では、
+   スクロール追随した右ピル（z-index:60）が「選択」を覆って押せなくなった
+   （1600px幅・スクロール時で横66px×縦40pxの重なりを実測）。
+   選択機能は生成画面のギャラリー専用なので、一式をバーの右端ピルとして
+   組み込む。追随（sticky）と列右端への揃えはそのまま維持される。 */
+.create-feed-bar #select-tools {
+  position: static;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(10, 11, 16, .88);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 6px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .45);
+}
+.create-feed-bar #select-count { font-size: 13px; padding-left: 6px; white-space: nowrap; }
+.create-feed-bar #select-images,
+.create-feed-bar #delete-images {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 13px;
+  white-space: nowrap;
+}
