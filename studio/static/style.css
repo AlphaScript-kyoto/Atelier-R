@@ -3238,10 +3238,18 @@ input:not([type="checkbox"]):not([type="radio"]):focus {
   text-shadow: 0 3px 14px rgba(0, 0, 0, .45);
   max-width: 100%;
   overflow: hidden;
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
+/* 大タイポグラフィは語の文字数で段階調整する（JS が w-* を付ける）。
+   切断はせず、長大な語は小さい字面＋箱内折り返しで全文を見せる。 */
+.model-art-word.w-xl { font-size: 34px; }
+.model-art-word.w-lg { font-size: 27px; }
+.model-art-word.w-md { font-size: 21px; }
+.model-art-word.w-sm { font-size: 16px; }
+.model-art-word.w-xs { font-size: 15px; }
 .model-art-sub {
   position: relative;
   z-index: 1;
@@ -3342,7 +3350,12 @@ body:has(#work-detail[open]) #tool-rail {
   .top-tab { font-size: 14px; padding: 8px 10px 10px; }
   .top-models-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .top-models-grid .models-more { min-height: 220px; }
-  .model-art-word { font-size: 21px; }
+  .model-art-word { font-size: 19px; }
+  .model-art-word.w-xl { font-size: 25px; }
+  .model-art-word.w-lg { font-size: 20px; }
+  .model-art-word.w-md { font-size: 16px; }
+  .model-art-word.w-sm { font-size: 13px; }
+  .model-art-word.w-xs { font-size: 12px; }
   body:has(#work-detail[open]) .page-view:not([hidden]),
   body:has(#work-detail[open]) #tool-rail { transform: none; }
 }

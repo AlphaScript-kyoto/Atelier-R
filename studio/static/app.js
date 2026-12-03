@@ -4919,10 +4919,15 @@ function setupTraining() {
     const art = el("div", `model-art pat-${hash % 3}`);
     art.style.background = `linear-gradient(155deg, ${c1} 0%, ${c2} 54%, ${c3} 100%)`;
     const label = String(item.name || item.id || "?").replace(/[_-]+/g, " ").trim() || "?";
-    const word = label.split(" ")[0].slice(0, 14);
-    art.append(el("span", "model-art-word", word));
+    const word = label.split(" ")[0];
+    const wordEl = el("span", "model-art-word", word);
+    /* 切断せず全文を出し、文字数でフォントサイズを段階調整する（CSS の w-* クラス）。
+       収まりきらない長大な語は .model-art-word の overflow-wrap で箱の中に折り返す。 */
+    const wlen = [...word].length;
+    wordEl.classList.add(wlen <= 8 ? "w-xl" : wlen <= 11 ? "w-lg" : wlen <= 14 ? "w-md" : wlen <= 18 ? "w-sm" : "w-xs");
+    art.append(wordEl);
     const sub = label !== word ? label : `${kind === "loras" ? "LoRA" : "Checkpoint"} · ${baseLabel(baseOf(item))}`;
-    art.append(el("span", "model-art-sub", sub.slice(0, 30)));
+    art.append(el("span", "model-art-sub", sub));
     return art;
   }
   function modelAuthor(item, kind) {
