@@ -499,7 +499,7 @@ NSFW_KEYWORDS = (
     "intercourse", "fellatio", "cunnilingus", "masturbation", "masturbating",
     "orgasm", "cum", "semen", "bukkake", "paizuri", "handjob", "footjob",
     "erection", "dildo", "vibrator", "nsfw", "spread pussy", "spread legs",
-    "ahegao", "sex toy", "anal", "deepthroat", "creampie",
+    "ahegao", "sex toy", "anal", "deepthroat", "creampie", "lingerie",
 )
 _NSFW_PATTERN = re.compile(r"\b(" + "|".join(re.escape(word) for word in NSFW_KEYWORDS) + r")\b")
 
