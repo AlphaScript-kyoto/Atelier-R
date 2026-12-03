@@ -30,6 +30,36 @@ if (colorGradeToggle) {
     try { localStorage.setItem("atelier.colorGradeV4", colorGradeOn ? "1" : "0"); } catch (e) { /* 保存できなくても切り替えは効く */ }
   });
 }
+/* 最後に使ったモデル＋LoRAセット（強さ込み）を localStorage に残し、
+   次に開いたとき初期表示へ復元する。保存は生成を実行したタイミングで行う。 */
+const LAST_SET_KEY = "atelier.lastModelSet";
+function saveLastUsedSet(settings) {
+  try {
+    localStorage.setItem(LAST_SET_KEY, JSON.stringify({
+      checkpoint: settings.checkpoint,
+      loras: (settings.loras || []).map((item) => ({ id: item.id, strength: item.strength })),
+    }));
+  } catch (e) { /* 保存できなくても生成は続く */ }
+}
+function restoreLastUsedSet(data) {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(LAST_SET_KEY) || "null"); } catch (e) { saved = null; }
+  if (!saved) return;
+  if (saved.checkpoint && data.checkpoints.some((item) => item.id === saved.checkpoint)) {
+    checkpointSelect.value = saved.checkpoint;
+    renderCheckpointCurrent();
+  }
+  if (Array.isArray(saved.loras)) {
+    selectedLoras = saved.loras
+      .filter((item) => item && data.loras.some((lora) => lora.id === item.id))
+      .slice(0, 5)
+      .map((item) => {
+        const strength = Number(item.strength);
+        return { id: item.id, strength: Number.isFinite(strength) ? strength : 0.8 };
+      });
+  }
+}
+
 const generateButton = document.querySelector("#generate");
 const randomButton = document.querySelector("#random-prompt");
 const gallery = document.querySelector("#gallery");
@@ -1094,6 +1124,7 @@ async function loadOptions() {
   if (!selectedLoras.length && data.loras.some((item) => item.id === "olivia_v2_character_e07.safetensors")) {
     selectedLoras = [{ id: "olivia_v2_character_e07.safetensors", strength: 0.8 }];
   }
+  restoreLastUsedSet(data);
   renderLoraStack();
   renderRatios(data.ratios);
   statusLine.textContent = "準備できました。トリガーワードをクリックして、生成するを押してください。";
@@ -1722,6 +1753,7 @@ form.addEventListener("submit", async (event) => {
     ...(colorGradeOn ? { color_grade: "v4" } : {}),
   }, settings);
   if (!started) return;
+  saveLastUsedSet(settings);
   promptBox.value = "";
   paintTriggers();
 });
@@ -3751,6 +3783,7 @@ function setupTraining() {
     thumb.classList.toggle("nsfw-hide", blurred);
     const label = thumb.querySelector(".nsfw-label");
     if (label) label.hidden = !blurred;
+    thumb.querySelectorAll("video.model-video").forEach((video) => syncModelVideo(video));
   }
   function applyAllModelThumbBlur() {
     document.querySelectorAll(".model-card2").forEach((card) => {
@@ -3946,7 +3979,7 @@ function setupTraining() {
   }
   function paintCivitaiVersion(detail, version) {
     const sample = q("#model-sample-img");
-    const first = (version.images || [])[0];
+    const first = (version.images || []).find((image) => image.type !== "video") || (version.images || [])[0];
     const firstSrc = first ? safeSrc(first.url) : "";
     if (firstSrc) { sample.src = firstSrc; sample.hidden = false; } else { sample.removeAttribute("src"); sample.hidden = true; }
     const triggers = q("#model-triggers");
@@ -3979,11 +4012,22 @@ function setupTraining() {
     (version.images || []).forEach((image) => {
       const cell = el("button", "civitai-sample");
       cell.type = "button";
-      const img = el("img");
-      img.loading = "lazy";
-      img.alt = "";
-      img.src = safeSrc(image.url);
-      cell.append(img);
+      if (image.type === "video") {
+        const vid = el("video", "civitai-sample-video");
+        vid.muted = true;
+        vid.loop = true;
+        vid.playsInline = true;
+        vid.preload = "metadata";
+        vid.src = safeSrc(image.url);
+        cell.append(vid, el("span", "kind-badge is-video-static", "動画"));
+        if (!(image.nsfw && blurNsfw && !revealedSamples.has(image.url))) vid.play().catch(() => {});
+      } else {
+        const img = el("img");
+        img.loading = "lazy";
+        img.alt = "";
+        img.src = safeSrc(image.url);
+        cell.append(img);
+      }
       // Civitai 側で NSFW とされたサンプルは、作品と同じくぼかす（1回目のクリックで表示）。
       if (image.nsfw && blurNsfw && !revealedSamples.has(image.url)) {
         cell.classList.add("nsfw-hide");
@@ -4683,6 +4727,7 @@ function setupTraining() {
         return;
       }
       note.textContent = "";
+      if (typeof window.applyFeedSearch === "function") window.applyFeedSearch();
       feedState.done = feedState.offset >= feedState.total;
       const moreBtn = q("#feed-more");
       if (moreBtn) moreBtn.hidden = feedState.done;
@@ -5019,6 +5064,57 @@ function setupTraining() {
     });
   }
 
+  /* フィード内検索: 読み込み済みの履歴カードを、プロンプト等の表示テキストで絞り込む。 */
+  const feedSearchInput = q("#feed-search-input");
+  function applyFeedSearch() {
+    const galleryBox = q("#gallery");
+    if (!galleryBox) return;
+    const raw = feedSearchInput ? feedSearchInput.value.trim() : "";
+    const query = raw.toLowerCase();
+    let visible = 0;
+    [...galleryBox.children].forEach((node) => {
+      if (!node.classList.contains("task-card")) return;
+      const hit = !query || (node.textContent || "").toLowerCase().includes(query);
+      node.hidden = !hit;
+      if (hit) visible += 1;
+    });
+    const nodes = [...galleryBox.children];
+    nodes.forEach((node, index) => {
+      if (!node.classList.contains("feed-date")) return;
+      let has = false;
+      for (let j = index + 1; j < nodes.length; j += 1) {
+        if (nodes[j].classList.contains("feed-date")) break;
+        if (nodes[j].classList.contains("task-card") && !nodes[j].hidden) { has = true; break; }
+      }
+      node.hidden = !has;
+    });
+    const note = q("#feed-note");
+    if (note && query) note.textContent = `「${raw}」に一致する履歴 ${visible} 件（読み込み済みの範囲）`;
+  }
+  window.applyFeedSearch = applyFeedSearch;
+  if (feedSearchInput) feedSearchInput.addEventListener("input", applyFeedSearch);
+
+  /* 表示方法: 創作モード＝タスクカード（現行）／画像モード＝日付見出し＋画像だけのグリッド。 */
+  let feedViewMode = (() => { try { return localStorage.getItem("atelier.feedViewMode") === "image" ? "image" : "create"; } catch (e) { return "create"; } })();
+  function paintFeedViewMode() {
+    const galleryBox = q("#gallery");
+    if (galleryBox) galleryBox.classList.toggle("feed-img-mode", feedViewMode === "image");
+    const createBtn = q("#feed-mode-create");
+    const imageBtn = q("#feed-mode-image");
+    if (createBtn) createBtn.setAttribute("aria-pressed", String(feedViewMode === "create"));
+    if (imageBtn) imageBtn.setAttribute("aria-pressed", String(feedViewMode === "image"));
+  }
+  function setFeedViewMode(mode) {
+    feedViewMode = mode === "image" ? "image" : "create";
+    try { localStorage.setItem("atelier.feedViewMode", feedViewMode); } catch (e) { /* 保存できなくても切り替えは効く */ }
+    paintFeedViewMode();
+  }
+  const feedModeCreateBtn = q("#feed-mode-create");
+  if (feedModeCreateBtn) feedModeCreateBtn.addEventListener("click", () => setFeedViewMode("create"));
+  const feedModeImageBtn = q("#feed-mode-image");
+  if (feedModeImageBtn) feedModeImageBtn.addEventListener("click", () => setFeedViewMode("image"));
+  paintFeedViewMode();
+
   /* ---- モデルカード ---- */
   function loadModelsData() {
     if (!modelsPromise) {
@@ -5061,14 +5157,14 @@ function setupTraining() {
   /* プレビュー画像が無いモデルの全面アート: id のハッシュで決定的に
      鮮やかなグラデーション＋模様＋大きなタイポグラフィを割り当て、本家のように全カードを全面ビジュアルにする。 */
   const MODEL_ART_GRADIENTS = [
-    ["#0ea5e9", "#2563eb", "#7c3aed"],
-    ["#f59e0b", "#ef4444", "#db2777"],
-    ["#10b981", "#0ea5e9", "#1d4ed8"],
-    ["#8b5cf6", "#ec4899", "#f43f5e"],
-    ["#06b6d4", "#22c55e", "#65a30d"],
-    ["#f97316", "#facc15", "#dc2626"],
-    ["#38bdf8", "#818cf8", "#e879f9"],
-    ["#fb7185", "#f59e0b", "#fde047"],
+    ["#0b3a5c", "#12295e", "#241a4d"],
+    ["#5c2e0b", "#571f1f", "#471233"],
+    ["#0b4636", "#0b3a5c", "#101f4d"],
+    ["#33205c", "#571233", "#5c1626"],
+    ["#0b4250", "#14532d", "#2c4410"],
+    ["#5c2e0b", "#6b5410", "#571f1f"],
+    ["#155e75", "#2c2a6e", "#4d165e"],
+    ["#571f2e", "#5c2e0b", "#6b5410"],
   ];
   function modelArtFallback(item, kind) {
     const key = String(item.id || item.name || "?");
@@ -5095,6 +5191,31 @@ function setupTraining() {
     }
     return CREATORS[0];
   }
+  /* Civitai 由来カードの動画プレビュー: 可視範囲に入ったものだけ再生し、
+     NSFW ぼかし中は止める。src は初回再生時に初めて読み込む。 */
+  const modelVideoObserver = ("IntersectionObserver" in window) ? new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      const video = entry.target;
+      video._mvVisible = entry.isIntersecting;
+      if (entry.isIntersecting) syncModelVideo(video);
+      else video.pause();
+    });
+  }, { threshold: 0.3 }) : null;
+  function syncModelVideo(video) {
+    const thumb = video.closest(".model-thumb");
+    if (thumb && thumb.classList.contains("nsfw-hide")) { video.pause(); return; }
+    if (video._mvVisible === false) return;
+    if (!video.getAttribute("src") && video.dataset.src) video.src = video.dataset.src;
+    if (video.paused) video.play().catch(() => {});
+  }
+  function registerModelVideo(thumb, video) {
+    if (modelVideoObserver) modelVideoObserver.observe(video);
+    else {
+      thumb.addEventListener("mouseenter", () => { video._mvVisible = true; syncModelVideo(video); });
+      thumb.addEventListener("mouseleave", () => video.pause());
+    }
+  }
+
   function modelCard(item, kind) {
     const card = el("div", "model-card2");
     const framePair = MODEL_FRAME_PAIRS[[...(item.id || item.name || "?")].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % MODEL_FRAME_PAIRS.length];
@@ -5113,6 +5234,19 @@ function setupTraining() {
       thumb.append(img);
     } else {
       thumb.append(modelArtFallback(item, kind));
+    }
+    const cardVideo = safeSrc(item.preview_video);
+    if (cardVideo) {
+      const video = el("video", "model-video");
+      video.muted = true;
+      video.loop = true;
+      video.playsInline = true;
+      video.preload = "none";
+      if (cardPreview) video.poster = cardPreview;
+      video.dataset.src = cardVideo;
+      thumb.append(video);
+      thumb.append(el("span", "kind-badge is-video", "動画"));
+      registerModelVideo(thumb, video);
     }
     const kindLabel = kind === "loras" ? "LoRA" : "Checkpoint";
     const baseShort = BASE_SHORT[baseOf(item)] || "";
@@ -5379,10 +5513,26 @@ function setupTraining() {
         row.append(btn);
       });
     }
-    const thumbs = [...topWorksCache].sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, 3);
+    /* ヒーロー3枚（画像生成／動画生成／ComfyUI）は、同じ絵が並ばないよう
+       プロンプトの異なる作品から選ぶ。動画生成は横長の作品を優先する。 */
+    const heroSorted = [...topWorksCache].sort((a, b) => (b.created || 0) - (a.created || 0));
+    const heroUsed = new Set();
+    const pickHero = (pred) => {
+      const hit = heroSorted.find((w) => !heroUsed.has(w.filename) && pred(w));
+      if (hit) heroUsed.add(hit.filename);
+      return hit || null;
+    };
+    const heroFirst = heroSorted[0] || null;
+    if (heroFirst) heroUsed.add(heroFirst.filename);
+    const heroVideo = pickHero((w) => (w.width || 0) > (w.height || 0) && w.prompt !== (heroFirst && heroFirst.prompt))
+      || pickHero((w) => w.prompt !== (heroFirst && heroFirst.prompt));
+    const heroComfy = pickHero((w) => w.prompt !== (heroFirst && heroFirst.prompt) && w.prompt !== (heroVideo && heroVideo.prompt) && w.checkpoint !== (heroFirst && heroFirst.checkpoint))
+      || pickHero((w) => w.prompt !== (heroFirst && heroFirst.prompt) && w.prompt !== (heroVideo && heroVideo.prompt))
+      || pickHero(() => true);
+    const heroPicks = [heroFirst, heroVideo, heroComfy];
     document.querySelectorAll(".hero-thumb").forEach((img, i) => {
-      if (thumbs[i]) {
-        img.src = `/api/creator/thumb?filename=${encodeURIComponent(thumbs[i].filename)}&w=240`;
+      if (heroPicks[i]) {
+        img.src = `/api/creator/thumb?filename=${encodeURIComponent(heroPicks[i].filename)}&w=240`;
         img.hidden = false;
       }
     });

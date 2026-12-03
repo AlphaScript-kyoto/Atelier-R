@@ -169,6 +169,24 @@ def _first_image_url(images: list) -> str:
     return fallback
 
 
+def _first_video_url(images: list) -> str:
+    """プレビュー動画用に、最初の動画サンプルURLを返す（無ければ空）。
+
+    Civitai のサンプルには type="video"（実体は mp4 等）のものがあり、
+    カード上で <video> として実際に再生するために使う。
+    """
+    for img in images:
+        if not isinstance(img, dict):
+            continue
+        url = str(img.get("url") or "")
+        if not url:
+            continue
+        path = url.split("?")[0].lower()
+        if str(img.get("type") or "").lower() == "video" or path.endswith(_VIDEO_SUFFIXES):
+            return url
+    return ""
+
+
 def _civitai_card_record(model: dict, by_model: dict, by_version: dict, known_by_kind: dict[str, set[str]] | None = None) -> dict | None:
     kind = civitai_kind_of(str(model.get("type") or ""))
     if not kind:
@@ -208,6 +226,7 @@ def _civitai_card_record(model: dict, by_model: dict, by_version: dict, known_by
         "name": str(model.get("name") or ""),
         "version_name": str(chosen.get("name") or ""),
         "preview": preview,
+        "preview_video": _first_video_url(images),
         "source": "civitai",
         "downloaded": downloaded,
         "local_id": local_name if downloaded else "",
@@ -393,6 +412,7 @@ def civitai_model_detail(model_id: str) -> dict | None:
                 clamped_meta[key] = value[:2000] if isinstance(value, str) else value
             images.append({
                 "url": str(image.get("url") or ""),
+                "type": str(image.get("type") or "image"),
                 "width": image.get("width"),
                 "height": image.get("height"),
                 "nsfw": _civitai_image_nsfw(image),

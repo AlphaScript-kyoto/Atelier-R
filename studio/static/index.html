@@ -190,9 +190,19 @@
         <button type="button" class="create-tab" aria-pressed="true">履歴</button>
         <button type="button" class="create-tab" id="feed-tab-insp" aria-pressed="false">インスピレーション</button>
       </div>
-      <button type="button" id="nsfw-eye-create" class="nsfw-eye is-blur" aria-pressed="true" title="NSFWをぼかす：オン（押すと表示します）">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5C5.6 5.5 2 12 2 12s3.6 6.5 10 6.5S22 12 22 12S18.4 5.5 12 5.5Z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3.1" fill="currentColor"/><line class="eye-slash" x1="4.5" y1="4.5" x2="19.5" y2="19.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-      </button>
+      <div class="feed-tools" role="group" aria-label="フィードのツール">
+        <label class="feed-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><line x1="16.3" y1="16.3" x2="21" y2="21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <input id="feed-search-input" type="search" placeholder="フィード内を検索" aria-label="フィード内を検索">
+        </label>
+        <div class="feed-viewmode" role="group" aria-label="表示方法">
+          <button type="button" id="feed-mode-create" aria-pressed="true">創作</button>
+          <button type="button" id="feed-mode-image" aria-pressed="false">画像</button>
+        </div>
+        <button type="button" id="nsfw-eye-create" class="nsfw-eye is-blur" aria-pressed="true" title="NSFWをぼかす：オン（押すと表示します）">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5C5.6 5.5 2 12 2 12s3.6 6.5 10 6.5S22 12 22 12S18.4 5.5 12 5.5Z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3.1" fill="currentColor"/><line class="eye-slash" x1="4.5" y1="4.5" x2="19.5" y2="19.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
     </div>
     <button id="feed-more" type="button" hidden>過去の履歴をもっと見る</button>
     <p id="feed-note" class="hint"></p>

@@ -67,10 +67,40 @@ def lora_names_in_png(path: Path) -> set[str]:
     return found
 
 
+def _output_files() -> list[Path]:
+    """索引対象の作品ファイル（ルート直下＋ muse/ サブフォルダ）。
+
+    muse/ はエージェント生成の置き場。refine/ 等の更に深い中間フォルダは対象外。
+    """
+    if not OUTPUT_DIR.is_dir():
+        return []
+    files = [path for path in OUTPUT_DIR.glob("studio_*.png") if not path.name.startswith("studio_expand_")]
+    muse_dir = OUTPUT_DIR / "muse"
+    if muse_dir.is_dir():
+        files += [path for path in muse_dir.glob("studio_*.png") if not path.name.startswith("studio_expand_")]
+    return files
+
+
+def _work_file_path(filename: str) -> Path | None:
+    """作品の表示名（"studio_*.png" または "muse/studio_*.png"）を実パスへ解決する。"""
+    if not filename:
+        return None
+    parts = filename.split("/")
+    if len(parts) == 1:
+        base, name = OUTPUT_DIR, parts[0]
+    elif len(parts) == 2 and parts[0] == "muse":
+        base, name = OUTPUT_DIR / "muse", parts[1]
+    else:
+        return None
+    if not name.startswith("studio_") or not name.endswith(".png") or Path(name).name != name:
+        return None
+    return base / name
+
+
 def _output_stamp() -> tuple[int, int]:
     if not OUTPUT_DIR.is_dir():
         return (0, 0)
-    files = [path for path in OUTPUT_DIR.glob("studio_*.png") if not path.name.startswith("studio_expand_")]
+    files = _output_files()
     newest = max((path.stat().st_mtime for path in files), default=0)
     return (len(files), int(newest))
 
@@ -79,9 +109,7 @@ def _scan_lora_uses(stamp: tuple[int, int]) -> None:
     try:
         counts: dict[str, int] = {}
         if OUTPUT_DIR.is_dir():
-            for path in OUTPUT_DIR.glob("studio_*.png"):
-                if path.name.startswith("studio_expand_"):
-                    continue
+            for path in _output_files():
                 for name in lora_names_in_png(path):
                     counts[name] = counts.get(name, 0) + 1
         payload = {"count": stamp[0], "newest": stamp[1], "counts": counts}
@@ -287,11 +315,7 @@ def _scan_works_index(stamp: tuple[int, int]) -> None:
     try:
         entries: list[dict] = []
         if OUTPUT_DIR.is_dir():
-            files = [
-                path
-                for path in OUTPUT_DIR.glob("studio_*.png")
-                if not path.name.startswith("studio_expand_")
-            ]
+            files = _output_files()
             files.sort(key=lambda path: path.stat().st_mtime, reverse=True)
             for path in files:
                 try:
@@ -301,7 +325,7 @@ def _scan_works_index(stamp: tuple[int, int]) -> None:
                 params = work_params(png_prompt_graph(path))
                 size = png_size(path)
                 entries.append({
-                    "filename": path.name,
+                    "filename": path.name if path.parent == OUTPUT_DIR else f"muse/{path.name}",
                     "created": int(stat.st_mtime),
                     "width": size[0] if size else params["latent_width"],
                     "height": size[1] if size else params["latent_height"],
@@ -360,10 +384,8 @@ def creator_works(creator: str = "", offset: int = 0, limit: int = 30, checkpoin
 
 
 def creator_work_detail(filename: str) -> dict | None:
-    if not filename or Path(filename).name != filename or not filename.startswith("studio_"):
-        return None
-    path = OUTPUT_DIR / filename
-    if not path.is_file():
+    path = _work_file_path(filename)
+    if path is None or not path.is_file():
         return None
     params = work_params(png_prompt_graph(path))
     size = png_size(path)
@@ -433,14 +455,63 @@ def creator_models() -> dict:
         name = entry.get("checkpoint") or ""
         if name:
             checkpoint_uses[name] = checkpoint_uses.get(name, 0) + 1
+    # プレビュー未登録のモデルには実データで補完する: まず作品索引の代表作
+    # （新しい順・SFW優先）、次に Civitai カタログのサンプル画像。
+    rep_sfw: dict[str, dict] = {}
+    rep_any: dict[str, dict] = {}
+
+    def _note_rep(key: str, entry: dict) -> None:
+        if key not in rep_any:
+            rep_any[key] = entry
+        if not entry.get("nsfw") and key not in rep_sfw:
+            rep_sfw[key] = entry
+
+    for entry in entries:
+        if entry.get("checkpoint"):
+            _note_rep("ckpt:" + str(entry["checkpoint"]), entry)
+        for lora_id in entry.get("loras") or []:
+            _note_rep("lora:" + str(lora_id), entry)
+    catalog_by_local: dict[str, dict] = {}
+    try:
+        import studio_civitai
+
+        for record in studio_civitai.civitai_catalog().get("models") or []:
+            if record.get("downloaded") and record.get("local_id"):
+                catalog_by_local[str(record["local_id"])] = record
+    except Exception:
+        catalog_by_local = {}
+
+    def _filled(item: dict, kind: str) -> dict:
+        if item.get("preview"):
+            return item
+        key = ("ckpt:" if kind == "checkpoints" else "lora:") + str(item.get("id") or "")
+        entry = rep_sfw.get(key) or rep_any.get(key)
+        if entry:
+            item = {
+                **item,
+                "preview": "/api/creator/thumb?filename=" + urllib.parse.quote(str(entry["filename"])) + "&w=480",
+                "preview_from": "work",
+            }
+            if entry.get("nsfw"):
+                item["nsfw"] = True
+            return item
+        record = catalog_by_local.get(str(item.get("id") or ""))
+        if record and record.get("preview"):
+            item = {**item, "preview": record["preview"], "preview_from": "civitai"}
+            if record.get("preview_video"):
+                item["preview_video"] = record["preview_video"]
+            if record.get("nsfw"):
+                item["nsfw"] = True
+        return item
+
     return {
         "ready": bool(options.get("ready")),
         "checkpoints": [
-            _with_source_fields({**item, "uses": checkpoint_uses.get(item["id"])})
+            _with_source_fields(_filled({**item, "uses": checkpoint_uses.get(item["id"])}, "checkpoints"))
             for item in options.get("checkpoints", [])
         ],
         "loras": [
-            _with_source_fields({**item, "uses": counts.get(item["id"], 0)})
+            _with_source_fields(_filled({**item, "uses": counts.get(item["id"], 0)}, "loras"))
             for item in options.get("loras", [])
         ],
     }
@@ -448,17 +519,16 @@ def creator_models() -> dict:
 
 def creator_thumb(filename: str, width: int) -> tuple[bytes, str] | None:
     """作品のサムネイル（JPEG）。作って保存し、次からは使い回す。"""
-    if not filename or Path(filename).name != filename or not filename.startswith("studio_"):
-        return None
-    source = OUTPUT_DIR / filename
-    if not source.is_file():
+    source = _work_file_path(filename)
+    if source is None or not source.is_file():
         return None
     width = max(160, min(960, int(width or 480)))
     try:
         stamp = int(source.stat().st_mtime)
     except OSError:
         stamp = 0
-    cache = THUMB_DIR / f"{Path(filename).stem}_{stamp}_{width}.jpg"
+    cache_key = filename.replace("/", "_")
+    cache = THUMB_DIR / f"{Path(cache_key).stem}_{stamp}_{width}.jpg"
     if cache.is_file():
         try:
             return cache.read_bytes(), "image/jpeg"
@@ -543,9 +613,10 @@ def work_frames_state() -> dict:
 
 
 def set_work_frame(filename: str, frame_id: str) -> dict:
-    if not filename or Path(filename).name != filename or not filename.startswith("studio_"):
+    frame_path = _work_file_path(filename)
+    if frame_path is None:
         raise ValueError("作品を確認してください。")
-    if not (OUTPUT_DIR / filename).is_file():
+    if not frame_path.is_file():
         raise ValueError("作品が見つかりませんでした。")
     if frame_id and frame_id not in WORK_FRAME_IDS:
         raise ValueError("フレームを確認してください。")
