@@ -107,6 +107,9 @@ class StudioHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/options":
             self.send_json(studio_models.list_options())
             return
+        if parsed.path == "/api/jobs":
+            self.send_json(studio_jobs.job_list())
+            return
         if parsed.path.startswith("/api/jobs/"):
             prompt_id = parsed.path.removeprefix("/api/jobs/")
             self.send_json(studio_jobs.job_status(prompt_id))
@@ -733,7 +736,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                 studio_jobs.cancel_studio_job(token)
             self.send_json({"error": "ワークフローを開始できませんでした。"}, status=502)
             return
-        studio_jobs.remember_job(prompt_id, seed, "muse" if for_muse else "studio", token)
+        studio_jobs.remember_job(prompt_id, seed, "muse" if for_muse else "studio", token,
+                                 summary=studio_jobs.job_summary(body, size, str(body.get("mode") or "create")))
         spec = extras.pop("_spec", None)
         face_refine = body.get("face_refine")
         if isinstance(face_refine, str):
@@ -785,7 +789,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             studio_jobs.cancel_studio_job(token)
             self.send_json({"error": "ワークフローを開始できませんでした。"}, status=502)
             return
-        studio_jobs.remember_job(prompt_id, seed, "studio", token)
+        studio_jobs.remember_job(prompt_id, seed, "studio", token,
+                                 summary=studio_jobs.job_summary(body, size, "video"))
         self.send_json({"prompt_id": prompt_id, "seed": seed, "width": size[0], "height": size[1]})
 
     def read_train_image(self) -> dict | None:

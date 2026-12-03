@@ -373,17 +373,101 @@ def running_status(prompt_id: str, known: dict) -> dict:
     }
 
 
-def remember_job(prompt_id: str, seed: int, source: str, token: str | None = None) -> None:
+def remember_job(prompt_id: str, seed: int, source: str, token: str | None = None, summary: dict | None = None) -> None:
     with _jobs_lock:
         if token:
             _jobs.pop(token, None)
-        _jobs[prompt_id] = {
+        record = {
             "seed": seed,
             "created": time.time(),
             "source": source,
             "finished": False,
         }
+        if summary:
+            record["summary"] = summary
+        _jobs[prompt_id] = record
         trim_jobs()
+
+
+def job_summary(body: dict, size, mode: str) -> dict:
+    """キューのタスクカードに出すための生成条件の控え。表示専用で、生成の挙動には影響しない。"""
+    try:
+        count = int(body.get("count") or 1)
+    except (TypeError, ValueError):
+        count = 1
+    return {
+        "prompt": str(body.get("prompt") or "")[:300],
+        "checkpoint": str(body.get("checkpoint") or ""),
+        "mode": mode,
+        "count": count,
+        "width": size[0] if size else None,
+        "height": size[1] if size else None,
+    }
+
+
+def job_list() -> dict:
+    """生成画面のキュー表示用に、終わっていないジョブの一覧を返す（読み取り専用）。"""
+    reconcile_studio_jobs()
+    with _jobs_lock:
+        pending = [
+            (prompt_id, dict(job))
+            for prompt_id, job in _jobs.items()
+            if not prompt_id.startswith("pending-") and not job.get("finished")
+        ]
+    if not pending:
+        return {"jobs": []}
+    try:
+        queue = comfy_json("GET", "/queue", timeout=5)
+    except RuntimeError:
+        queue = {}
+    if not isinstance(queue, dict):
+        queue = {}
+    running_ids = queue_prompt_ids(queue, "queue_running")
+    pending_order: dict[str, int] = {}
+    for item in queue.get("queue_pending") or []:
+        if isinstance(item, (list, tuple)) and len(item) > 1:
+            pending_order.setdefault(str(item[1]), len(pending_order) + 1)
+    result = []
+    for prompt_id, job in sorted(pending, key=lambda pair: pair[1].get("created", 0), reverse=True):
+        entry = {
+            "prompt_id": prompt_id,
+            "source": job.get("source") or "",
+            "seed": job.get("seed"),
+            "created": job.get("created"),
+            "summary": job.get("summary") or {},
+        }
+        if prompt_id in running_ids:
+            status = running_status(prompt_id, job)
+            entry.update({"state": "running", "stage": status["stage"], "value": status["value"], "max": status["max"]})
+        elif prompt_id in pending_order:
+            entry.update({"state": "queued", "position": pending_order[prompt_id]})
+        else:
+            # キューに無いのに終わっていないものは、履歴で決着を確認する。
+            try:
+                history = comfy_json("GET", "/history/" + urllib.parse.quote(prompt_id), timeout=5)
+            except RuntimeError:
+                history = {}
+            item = history.get(prompt_id) if isinstance(history, dict) else None
+            if not item:
+                entry.update({"state": "running", "stage": "準備しています", "value": 0, "max": 0})
+                result.append(entry)
+                continue
+            status = item.get("status") or {}
+            if status.get("status_str") == "error":
+                message = "生成に失敗しました。"
+                for msg in status.get("messages") or []:
+                    if isinstance(msg, list) and len(msg) > 1 and isinstance(msg[1], dict):
+                        message = str(msg[1].get("exception_message") or message)
+                finish_job(prompt_id)
+                entry.update({"state": "error", "message": message})
+                result.append(entry)
+                continue
+            if status.get("completed"):
+                finish_job(prompt_id)
+                continue
+            entry.update({"state": "running", "stage": "準備しています", "value": 0, "max": 0})
+        result.append(entry)
+    return {"jobs": result}
 
 
 def job_status(prompt_id: str) -> dict:

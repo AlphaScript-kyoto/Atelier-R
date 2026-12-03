@@ -179,17 +179,91 @@
   <main>
     <p id="status" class="status">準備を確認しています...</p>
     <p class="save-note">生成した画像は自動で <code id="output-dir"></code> に保存されます。<button id="open-folder" type="button">フォルダを開く</button></p>
-    <section id="gallery" class="gallery" aria-live="polite"></section>
-    <div class="gallery-empty">
-      <p class="gallery-empty-title">まだ生成結果がありません</p>
-      <p class="hint">条件を決めて「生成する」を押すと、ここに結果が並びます。</p>
+    <div class="feed-bar create-feed-bar">
+      <div class="feed-tabs" role="group" aria-label="生成画面の表示切り替え">
+        <button type="button" class="create-tab" aria-pressed="true">履歴</button>
+        <button type="button" class="create-tab" id="feed-tab-insp" aria-pressed="false">インスピレーション</button>
+      </div>
+      <label class="nsfw-toggle"><input type="checkbox" id="nsfw-blur-create" checked> NSFWをぼかす</label>
     </div>
-    <section id="create-recent-wrap">
-      <h3 class="view-h">最近の作品</h3>
-      <div id="create-recent" class="works-grid mini"></div>
-      <p id="create-recent-note" class="hint"></p>
+    <button id="feed-more" type="button" hidden>過去の履歴をもっと見る</button>
+    <p id="feed-note" class="hint"></p>
+    <section id="gallery" class="gallery feed" aria-live="polite"></section>
+    <div class="gallery-empty">
+      <p class="gallery-empty-title">まだ生成履歴がありません</p>
+      <p class="hint">条件を決めて「生成する」を押すと、ここに履歴が並びます。</p>
+    </div>
+    <section id="feed-active" hidden>
+      <div id="feed-queue"></div>
+      <div id="feed-queue-ext"></div>
     </section>
   </main>
+  <div id="viewer" hidden role="dialog" aria-modal="true" aria-label="作品ビューア">
+    <div class="viewer-stage">
+      <img id="viewer-image" alt="生成した画像">
+      <button id="viewer-prev" type="button" class="viewer-nav" aria-label="前の画像">‹</button>
+      <button id="viewer-next" type="button" class="viewer-nav" aria-label="次の画像">›</button>
+      <div id="viewer-dots" class="viewer-dots"></div>
+    </div>
+    <aside class="viewer-panel">
+      <div class="viewer-top">
+        <a id="viewer-download" class="viewer-topbtn" href="#" download>ダウンロード</a>
+        <button id="viewer-copy" type="button" class="viewer-topbtn">コピー</button>
+        <button id="viewer-close" type="button" class="viewer-topbtn" aria-label="閉じる">×</button>
+      </div>
+      <div class="viewer-scroll">
+        <h3>編集</h3>
+        <div class="work-edit-grid">
+          <button id="viewer-vary" type="button">似た絵を作る</button>
+          <button id="viewer-expand" type="button">背景を広げる</button>
+          <button id="viewer-finish-toggle" type="button" aria-expanded="false">仕上げる</button>
+        </div>
+        <label class="label" for="viewer-pad">背景を広げる幅</label>
+        <select id="viewer-pad">
+          <option value="128">少し</option>
+          <option value="256" selected>ふつう</option>
+          <option value="384">広く</option>
+        </select>
+        <div id="viewer-finish-form" hidden>
+          <label class="label" for="viewer-scale">拡大</label>
+          <select id="viewer-scale">
+            <option value="0">しない</option>
+            <option value="2" selected>2倍</option>
+            <option value="3">3倍</option>
+            <option value="4">4倍</option>
+          </select>
+          <label class="label" for="viewer-upscale-model">拡大の向き</label>
+          <select id="viewer-upscale-model">
+            <option value="anime" selected>イラスト・アニメ</option>
+            <option value="photo">実写・ロゴ・文字</option>
+          </select>
+          <label class="check-line" for="viewer-clear">
+            <input id="viewer-clear" type="checkbox">
+            選んだ色を透明にする
+          </label>
+          <div id="viewer-clear-box" hidden>
+            <label class="label" for="viewer-clear-color">透明にする色</label>
+            <input id="viewer-clear-color" type="color" value="#ffffff">
+            <label class="label" for="viewer-clear-threshold">色の近い範囲 <span id="viewer-clear-value">15</span></label>
+            <input id="viewer-clear-threshold" type="range" min="0" max="80" value="15">
+          </div>
+          <button id="viewer-finish" type="button">仕上げる</button>
+          <p id="viewer-finish-note" class="hint">元の絵は残します。新しい PNG が、同じ保存先に足されます。</p>
+        </div>
+        <p id="viewer-edit-note" class="hint"></p>
+        <h3>プロンプト <button id="viewer-prompt-copy" type="button" class="viewer-mini">コピー</button></h3>
+        <p id="viewer-prompt" class="work-text"></p>
+        <div id="viewer-negative-wrap">
+          <h3>避けたい内容</h3>
+          <p id="viewer-negative" class="work-text"></p>
+        </div>
+        <h3>パラメータ</h3>
+        <div id="viewer-facts" class="viewer-facts"></div>
+        <p id="viewer-note" class="hint"></p>
+      </div>
+      <button id="viewer-create" type="button">この設定で作る</button>
+    </aside>
+  </div>
   <dialog id="detail">
     <button id="detail-scrim" type="button" aria-label="閉じる"></button>
     <div class="detail-layout">

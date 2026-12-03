@@ -1078,6 +1078,10 @@ async function loadOptions() {
   renderLoraStack();
   renderRatios(data.ratios);
   statusLine.textContent = "準備できました。トリガーワードをクリックして、生成するを押してください。";
+  /* 履歴フィードが先に組まれていたら、モデル名・LoRA名が解決できる状態で組み直す。 */
+  if (typeof window.refreshHistoryFeed === "function") {
+    window.refreshHistoryFeed(false);
+  }
 }
 
 function currentSettings(seed) {
@@ -1178,65 +1182,289 @@ function shortPrompt(text) {
   return flat.length > 42 ? `${flat.slice(0, 42)}…` : flat;
 }
 
+/* 生成中・待ちのジョブは、フィード先頭のタスクカードとして出す（本家式）。
+   旧 #progress-wrap は DOM に残すが、もう表示しない。 */
+function syncFeedActive() {
+  const wrap = document.querySelector("#feed-active");
+  if (!wrap) return;
+  const a = document.querySelector("#feed-queue");
+  const b = document.querySelector("#feed-queue-ext");
+  wrap.hidden = !((a && a.children.length) || (b && b.children.length));
+}
+
 function renderQueue() {
   const visible = queue.filter((job) => job.state === "queued" || job.state === "running" || job.state === "error");
-  const waiting = unfinishedJobs();
-  progressWrap.hidden = visible.length === 0;
-  document.body.classList.toggle("queue-open", visible.length > 0);
-  progressWrap.replaceChildren();
-  for (const job of visible) {
-    const row = document.createElement("div");
-    row.className = "queue-row";
-    const label = document.createElement("p");
-    label.className = "queue-label";
-    const title = shortPrompt(job.settings.prompt);
-    const head = document.createElement("div");
-    head.className = "queue-head";
-    const cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.className = "queue-cancel";
-    if (job.state === "error") {
-      row.classList.add("is-error");
-      label.textContent = `${title} — ${job.error}`;
-      cancel.textContent = "閉じる";
-      cancel.addEventListener("click", () => {
-        dropJob(job);
-        renderQueue();
-      });
-      head.append(label, cancel);
-      row.appendChild(head);
-    } else {
-      const place = waiting.indexOf(job);
-      const drawing = place === 0;
-      if (drawing) {
-        label.textContent = job.max > 0
-          ? `${title} — ${job.stage}（${job.value} / ${job.max} ステップ）`
-          : `${title} — ${job.stage || "準備しています"}`;
-      } else {
-        label.textContent = `${title} — 待ち ${place + 1}`;
-      }
-      cancel.textContent = drawing ? "中止" : "取消";
-      cancel.addEventListener("click", () => cancelQueuedJob(job, drawing));
-      const track = document.createElement("div");
-      track.className = "progress-track";
-      const bar = document.createElement("div");
-      bar.className = "queue-bar";
-      if (drawing && job.max > 0) {
-        bar.style.width = `${Math.round((job.value / job.max) * 100)}%`;
-      } else {
-        bar.classList.add("indeterminate");
-      }
-      track.appendChild(bar);
-      head.append(label, cancel);
-      row.append(head, track);
+  const box = document.querySelector("#feed-queue");
+  if (box) {
+    box.replaceChildren();
+    for (const job of visible) {
+      box.append(queueCard(job));
     }
-    progressWrap.appendChild(row);
   }
-  const full = waiting.length >= MAX_QUEUE;
+  syncFeedActive();
+  const full = unfinishedJobs().length >= MAX_QUEUE;
   generateButton.disabled = full;
   detailVary.disabled = full;
   detailExpand.disabled = full;
 }
+
+/* タスクカードの共通部品（本家式: ピル＋プロンプト全文＋チップ列） */
+function taskChips(items) {
+  const row = document.createElement("div");
+  row.className = "task-chips";
+  for (const text of items.filter(Boolean)) {
+    const chip = document.createElement("span");
+    chip.className = "task-chip";
+    chip.textContent = text;
+    row.append(chip);
+  }
+  return row;
+}
+function remainText(job) {
+  if (!job.max || !job.value) return "";
+  const elapsed = (Date.now() - (job.startedAt || Date.now())) / 1000;
+  if (elapsed <= 0 || job.value < 2) return "";
+  const remain = (elapsed / job.value) * (job.max - job.value);
+  if (!isFinite(remain) || remain <= 0) return "";
+  const mins = Math.max(1, Math.ceil(remain / 60));
+  return `準備完了まであと約${mins}分`;
+}
+
+function queueCard(job) {
+  const settings = job.settings || {};
+  const card = document.createElement("article");
+  card.className = "task-card queue-card";
+  const head = document.createElement("div");
+  head.className = "task-head";
+  const badge = document.createElement("span");
+  badge.className = "kind-badge static";
+  badge.textContent = settings.kindLabel && settings.kindLabel.includes("動画") ? "動画" : "画像";
+  const copy = document.createElement("div");
+  copy.className = "task-copy";
+  const promptLine = document.createElement("p");
+  promptLine.className = "task-prompt";
+  promptLine.textContent = settings.prompt || "";
+  copy.append(promptLine);
+  head.append(badge, copy);
+  head.append(taskChips([
+    settings.checkpointName || "",
+    ...((settings.loras || []).map((item) => item.name || item.id)),
+    settings.width && settings.height ? `${settings.width} x ${settings.height}px` : "",
+  ]));
+  card.append(head);
+  const waiting = unfinishedJobs();
+  const place = waiting.indexOf(job);
+  if (job.state === "error") {
+    card.classList.add("is-failed");
+    const reason = document.createElement("p");
+    reason.className = "queue-error";
+    reason.textContent = job.error || "生成に失敗しました。";
+    card.append(reason);
+    const acts = document.createElement("div");
+    acts.className = "task-actions";
+    const reedit = document.createElement("button");
+    reedit.type = "button";
+    reedit.className = "task-act";
+    reedit.textContent = "再編集";
+    reedit.addEventListener("click", () => {
+      applySettings(job.settings);
+      statusLine.classList.remove("error");
+      statusLine.textContent = "失敗したタスクの設定を戻しました。直して、もう一度「生成する」を押してください。";
+    });
+    const regen = document.createElement("button");
+    regen.type = "button";
+    regen.className = "task-act";
+    regen.textContent = "再生成";
+    regen.addEventListener("click", () => {
+      if (!job.payload) return;
+      dropJob(job);
+      startJob(job.payload, job.settings);
+    });
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "task-act";
+    close.textContent = "閉じる";
+    close.addEventListener("click", () => {
+      dropJob(job);
+      renderQueue();
+    });
+    acts.append(reedit, regen, close);
+    card.append(acts);
+    return card;
+  }
+  const drawing = place === 0;
+  const statusRow = document.createElement("div");
+  statusRow.className = "queue-statusrow";
+  const label = document.createElement("p");
+  label.className = "queue-status";
+  if (!drawing) {
+    label.append(document.createTextNode("開始待ち"));
+    const dots = document.createElement("span");
+    dots.className = "dots";
+    label.append(dots);
+  } else if (job.max > 0) {
+    const pct = Math.round((job.value / job.max) * 100);
+    label.textContent = `タスク進行中 ${pct}%`;
+    const remain = remainText(job);
+    if (remain) {
+      const remainSpan = document.createElement("span");
+      remainSpan.className = "queue-remain";
+      remainSpan.textContent = remain;
+      label.append(remainSpan);
+    }
+  } else {
+    label.append(document.createTextNode(job.stage || "タスク進行中"));
+    const dots = document.createElement("span");
+    dots.className = "dots";
+    label.append(dots);
+  }
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "queue-cancel-btn";
+  cancel.textContent = "キャンセル";
+  cancel.addEventListener("click", () => cancelQueuedJob(job, drawing));
+  statusRow.append(label, cancel);
+  card.append(statusRow);
+  if (drawing) {
+    const track = document.createElement("div");
+    track.className = "progress-track";
+    const bar = document.createElement("div");
+    bar.className = "queue-bar";
+    if (job.max > 0) {
+      bar.style.width = `${Math.round((job.value / job.max) * 100)}%`;
+    } else {
+      bar.classList.add("indeterminate");
+    }
+    track.appendChild(bar);
+    card.append(track);
+  }
+  return card;
+}
+
+/* ---- 外部ジョブ（エージェント API 等）の進行をフィード先頭へ ----
+   生成画面が見えている間だけ /api/jobs を読み、自分のキューと重ならない
+   ジョブをタスクカードで出す。消えたら終わった合図として履歴を取り直す。 */
+const extSeen = new Map();
+const extFailedJobs = new Map();
+
+function extJobCard(job, failed) {
+  const summary = job.summary || {};
+  const card = document.createElement("article");
+  card.className = "task-card queue-card" + (failed ? " is-failed" : "");
+  const head = document.createElement("div");
+  head.className = "task-head";
+  const badge = document.createElement("span");
+  badge.className = "kind-badge static";
+  badge.textContent = summary.mode === "video" ? "動画" : "画像";
+  const copy = document.createElement("div");
+  copy.className = "task-copy";
+  const promptLine = document.createElement("p");
+  promptLine.className = "task-prompt";
+  promptLine.textContent = summary.prompt || "（プロンプト不明）";
+  copy.append(promptLine);
+  head.append(badge, copy);
+  const ckptInfo = checkpointItems.find((item) => item.id === summary.checkpoint);
+  head.append(taskChips([
+    ckptInfo ? ckptInfo.name : String(summary.checkpoint || "").replace(/\.safetensors$/i, ""),
+    summary.width && summary.height ? `${summary.width} x ${summary.height}px` : "",
+    job.source === "muse" ? "エージェント" : "スタジオ",
+  ]));
+  card.append(head);
+  if (failed) {
+    const reason = document.createElement("p");
+    reason.className = "queue-error";
+    reason.textContent = job.error || "生成に失敗しました。";
+    card.append(reason);
+    const acts = document.createElement("div");
+    acts.className = "task-actions";
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "task-act";
+    close.textContent = "閉じる";
+    close.addEventListener("click", () => {
+      extFailedJobs.delete(job.prompt_id);
+      card.remove();
+      syncFeedActive();
+    });
+    acts.append(close);
+    card.append(acts);
+    return card;
+  }
+  const statusRow = document.createElement("div");
+  statusRow.className = "queue-statusrow";
+  const label = document.createElement("p");
+  label.className = "queue-status";
+  if (job.state === "queued") {
+    label.append(document.createTextNode("開始待ち"));
+    const dots = document.createElement("span");
+    dots.className = "dots";
+    label.append(dots);
+  } else if (job.max > 0) {
+    label.textContent = `タスク進行中 ${Math.round((job.value / job.max) * 100)}%`;
+  } else {
+    label.append(document.createTextNode(job.stage || "タスク進行中"));
+    const dots = document.createElement("span");
+    dots.className = "dots";
+    label.append(dots);
+  }
+  statusRow.append(label);
+  card.append(statusRow);
+  if (job.state === "running") {
+    const track = document.createElement("div");
+    track.className = "progress-track";
+    const bar = document.createElement("div");
+    bar.className = "queue-bar";
+    if (job.max > 0) {
+      bar.style.width = `${Math.round((job.value / job.max) * 100)}%`;
+    } else {
+      bar.classList.add("indeterminate");
+    }
+    track.appendChild(bar);
+    card.append(track);
+  }
+  return card;
+}
+
+async function pollExtJobs() {
+  const view = document.body.dataset.view;
+  if (view && view !== "create") return;
+  let data;
+  try {
+    const response = await fetch("/api/jobs");
+    if (!response.ok) return;
+    data = await response.json();
+  } catch (error) {
+    return;
+  }
+  const box = document.querySelector("#feed-queue-ext");
+  if (!box) return;
+  const ownIds = new Set(queue.map((job) => job.promptId).filter(Boolean));
+  const jobs = (data.jobs || []).filter((job) => !ownIds.has(job.prompt_id));
+  const currentIds = new Set();
+  box.replaceChildren();
+  for (const job of jobs) {
+    currentIds.add(job.prompt_id);
+    if (job.state === "error") {
+      if (!extFailedJobs.has(job.prompt_id)) extFailedJobs.set(job.prompt_id, job);
+      continue;
+    }
+    box.append(extJobCard(job, false));
+  }
+  for (const job of extFailedJobs.values()) {
+    box.append(extJobCard(job, true));
+  }
+  let finishedAny = false;
+  for (const id of extSeen.keys()) {
+    if (!currentIds.has(id) && !extFailedJobs.has(id)) finishedAny = true;
+  }
+  extSeen.clear();
+  for (const job of jobs) extSeen.set(job.prompt_id, job.state);
+  syncFeedActive();
+  if (finishedAny && typeof window.refreshHistoryFeed === "function") {
+    window.refreshHistoryFeed(true);
+  }
+}
+setInterval(() => { pollExtJobs().catch(() => {}); }, 3000);
 
 randomButton.addEventListener("click", async () => {
   randomButton.disabled = true;
@@ -1278,6 +1506,7 @@ function startJob(payload, settings) {
   }
   const entry = {
     settings,
+    payload,
     promptId: "",
     state: "queued",
     stage: "準備しています",
@@ -1286,6 +1515,7 @@ function startJob(payload, settings) {
     error: "",
     lastMark: "",
     lastChange: Date.now(),
+    startedAt: Date.now(),
   };
   queue.push(entry);
   statusLine.classList.remove("error");
@@ -1558,6 +1788,10 @@ function createFigure(image, settings) {
       toggleSelected(figure);
       return;
     }
+    if (image.filename && typeof window.openImageViewer === "function") {
+      window.openImageViewer(image.filename, figure);
+      return;
+    }
     openDetail(figure);
   });
   const mark = document.createElement("button");
@@ -1586,6 +1820,15 @@ function createVideoFigure(video, settings) {
 }
 
 function addSession(images, settings, videos = []) {
+  if (typeof window.feedAddSession === "function") {
+    window.feedAddSession(images, settings, videos);
+    refreshSelectButton();
+    return;
+  }
+  addSessionLegacy(images, settings, videos);
+}
+
+function addSessionLegacy(images, settings, videos = []) {
   const section = document.createElement("section");
   section.className = "session";
   const head = document.createElement("div");
@@ -1881,13 +2124,16 @@ async function deleteFigures(figures) {
     const gone = new Set([...(data.deleted || []), ...(data.missing || [])].map((item) => imageKey(item)));
     for (const figure of list) {
       if (!gone.has(imageKey(figure.entry.image))) continue;
-      const section = figure.closest(".session");
+      const section = figure.closest(".session, .task-card");
       selectedFigures.delete(figure);
       if (detailFigures.includes(figure)) {
         detailFigures = detailFigures.filter((item) => item !== figure);
       }
       figure.remove();
-      if (section && !section.querySelector("figure")) section.remove();
+      if (section && !section.querySelector("figure")) {
+        section.remove();
+        if (typeof window.feedSyncAfterDelete === "function") window.feedSyncAfterDelete();
+      }
     }
     if (detail.open) {
       detailFigures = detailFigures.filter((figure) => figure.isConnected);
@@ -3419,7 +3665,7 @@ function setupTraining() {
       q("#lora-home").removeAttribute("open");
     }
     if (name === "top") { topLoaded = false; loadTop().catch((error) => { q("#top-works-note").textContent = error.message; }); }
-    if (name === "create") loadCreateRecent();
+    if (name === "create") loadHistoryFeed();
     if (name === "models") loadModels().catch((error) => { q("#models-note").textContent = error.message; });
     if (name === "creator") loadCreator().catch((error) => { q("#creator-works-note").textContent = error.message; });
     const sel = name === "top" ? "#view-top" : name === "models" ? "#view-models" : name === "creator" ? "#view-creator" : "";
@@ -3487,7 +3733,7 @@ function setupTraining() {
     });
   }
   function syncNsfwToggles() {
-    ["#nsfw-blur-top", "#nsfw-blur-creator", "#nsfw-blur-live-top", "#nsfw-blur-live-models"].forEach((sel) => {
+    ["#nsfw-blur-top", "#nsfw-blur-creator", "#nsfw-blur-live-top", "#nsfw-blur-live-models", "#nsfw-blur-create"].forEach((sel) => {
       const box = q(sel);
       if (box) box.checked = blurNsfw;
     });
@@ -3512,6 +3758,7 @@ function setupTraining() {
     syncNsfwToggles();
     refreshWorkGrids();
     applyAllModelThumbBlur();
+    rerenderFeedBlur();
   }
   async function renderFramePicker(work) {
     const box = q("#work-frames");
@@ -3916,10 +4163,8 @@ function setupTraining() {
     }
   });
   q("#work-scrim").addEventListener("click", () => q("#work-detail").close());
-  q("#work-create").addEventListener("click", () => {
-    const d = currentWork;
-    if (!d) return;
-    const settings = {
+  function workSettingsOf(d) {
+    return {
       checkpoint: checkpointItems.some((item) => item.id === d.checkpoint) ? d.checkpoint : checkpointSelect.value,
       loras: (d.loras || []).filter((item) => loraById(item.id)).map((item) => ({ id: item.id, strength: Number(item.strength) })),
       prompt: d.prompt || "",
@@ -3931,29 +4176,689 @@ function setupTraining() {
       steps: d.steps || 28,
       seed: d.seed,
     };
+  }
+  function applyWorkSettings(d, submit) {
     q("#work-detail").close();
-    applySettings(settings);
+    applySettings(workSettingsOf(d));
     setView("create");
     statusLine.classList.remove("error");
-    statusLine.textContent = "作品の設定を読み込みました。「生成する」で同じ条件から作れます。";
+    if (submit) {
+      form.requestSubmit();
+    } else {
+      statusLine.textContent = "作品の設定を読み込みました。「生成する」で同じ条件から作れます。";
+    }
+  }
+  q("#work-create").addEventListener("click", () => {
+    const d = currentWork;
+    if (!d) return;
+    applyWorkSettings(d, false);
+  });
+  async function regenerateWork(filename) {
+    try {
+      const d = await api(`/api/creator/work?filename=${encodeURIComponent(filename)}`);
+      applyWorkSettings(d, true);
+    } catch (error) {
+      statusLine.classList.add("error");
+      statusLine.textContent = error.message;
+    }
+  }
+
+  /* ---- 詳細データから派生生成を始める（ビューアの「編集」用） ---- */
+  function startVariationFromDetail(mode, d, pad) {
+    if (!d) return;
+    const base = workSettingsOf(d);
+    const ckptItem = checkpointItems.find((item) => item.id === base.checkpoint);
+    const settings = {
+      ...base,
+      checkpointName: ckptItem ? ckptItem.name : base.checkpoint,
+      loras: base.loras.map((item) => {
+        const info = loraById(item.id);
+        return { ...item, name: info ? info.name : item.id };
+      }),
+      ratioLabel: `${base.width}×${base.height}`,
+      created: new Date().toLocaleString("ja-JP"),
+      kindLabel: mode === "vary" ? "似た絵" : "背景を拡張",
+      base: ckptItem ? baseOf(ckptItem) : "sdxl",
+    };
+    const payload = {
+      mode,
+      checkpoint: base.checkpoint,
+      loras: base.loras.map((item) => ({ id: item.id, strength: item.strength })),
+      prompt: base.prompt,
+      negative: base.negative,
+      ratio: "custom",
+      width: base.width,
+      height: base.height,
+      source: { filename: d.filename, subfolder: "" },
+    };
+    if (settings.base === "sdxl" && STEPS_CHOICES.includes(Number(base.steps))) {
+      payload.steps = Number(base.steps);
+    }
+    if (mode === "expand") payload.pad = pad;
+    setView("create");
+    startJob(payload, settings);
+  }
+
+  /* ---- 生成画面の履歴フィード（本家式: 縦フィード＋タスクカード＋日付見出し） ----
+     作品索引を 30 件ずつ読み、チャット式に古い順（下が新しい）で並べる。
+     同じ条件の連続生成は 1 カードにまとめる。この画面で生成した結果は
+     feedAddSession が末尾へ追加し、最下部へスクロールする。 */
+  const FEED_PAGE = 30;
+  const feedState = {
+    started: false,
+    done: false,
+    loading: false,
+    offset: 0,
+    total: 0,
+    shown: new Set(),
+    scrolledOnce: false,
+    scrollAfterLoad: false,
+  };
+
+  function feedDateKey(sec) {
+    const d = new Date((sec || 0) * 1000);
+    return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  }
+  function feedDateLabel(sec) {
+    const d = new Date((sec || 0) * 1000);
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const diff = Math.round((today - day) / 86400000);
+    const week = ["日", "月", "火", "水", "木", "金", "土"][d.getDay()];
+    if (diff === 0) return `今日 ${d.getMonth() + 1}月${d.getDate()}日（${week}）`;
+    if (diff === 1) return `昨日 ${d.getMonth() + 1}月${d.getDate()}日（${week}）`;
+    const year = d.getFullYear() !== now.getFullYear() ? `${d.getFullYear()}年` : "";
+    return `${year}${d.getMonth() + 1}月${d.getDate()}日（${week}）`;
+  }
+  function feedTimeText(sec) {
+    const d = new Date((sec || 0) * 1000);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+  function feedGroupKey(entry) {
+    return [entry.prompt || "", entry.checkpoint || "", entry.width || "", entry.height || ""].join("\n");
+  }
+  async function copyPromptText(text) {
+    const value = String(text || "");
+    try {
+      await navigator.clipboard.writeText(value);
+      statusLine.classList.remove("error");
+      statusLine.textContent = "プロンプトをコピーしました。";
+      return;
+    } catch (error) { /* クリップボードが使えない環境では下の方法で */ }
+    const area = document.createElement("textarea");
+    area.value = value;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.append(area);
+    area.select();
+    try {
+      document.execCommand("copy");
+      statusLine.classList.remove("error");
+      statusLine.textContent = "プロンプトをコピーしました。";
+    } catch (error) {
+      statusLine.classList.add("error");
+      statusLine.textContent = "コピーできませんでした。詳細から全文を確認できます。";
+    }
+    area.remove();
+  }
+  function feedFigure(image, settings, nsfw, workEntry) {
+    const figure = document.createElement("figure");
+    figure.className = "feed-fig";
+    figure.entry = { image, settings };
+    if (workEntry) figure._workEntry = workEntry;
+    const clip = el("span", "thumb-clip");
+    const img = el("img");
+    img.loading = "lazy";
+    img.alt = "生成した画像";
+    img.src = image.thumbUrl || image.url;
+    clip.append(img);
+    if (nsfw) {
+      clip.classList.add("nsfw-hide");
+      clip.append(el("span", "nsfw-label", "NSFW"));
+    }
+    figure.append(clip);
+    const mark = document.createElement("button");
+    mark.type = "button";
+    mark.className = "pick-mark";
+    mark.textContent = "✓";
+    mark.setAttribute("aria-label", "この絵を選ぶ");
+    mark.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleSelected(figure);
+    });
+    figure.append(mark);
+    clip.addEventListener("click", () => {
+      if (document.body.classList.contains("select-mode")) {
+        toggleSelected(figure);
+        return;
+      }
+      if (clip.classList.contains("nsfw-hide")) {
+        clip.classList.remove("nsfw-hide");
+        const label = clip.querySelector(".nsfw-label");
+        if (label) label.remove();
+        if (image.filename) revealedWorks.add(image.filename);
+        return;
+      }
+      if (image.filename) openImageViewer(image.filename, figure);
+    });
+    return figure;
+  }
+  /* 本家式カード: サムネイル列 → ピル＋プロンプト全文＋チップ（右） → メタ＋操作 */
+  function feedCardShell(kindLabel, prompt, chips, metaText, onPromptClick) {
+    const card = el("article", "task-card");
+    const thumbs = el("div", "task-thumbs");
+    card.append(thumbs);
+    const main = el("div", "task-main");
+    main.append(el("span", "kind-badge static", kindLabel));
+    const promptEl = el("p", "task-prompt", prompt || "（プロンプトなし）");
+    if (onPromptClick) {
+      promptEl.classList.add("clickable");
+      promptEl.addEventListener("click", onPromptClick);
+    }
+    main.append(promptEl);
+    main.append(taskChips(chips || []));
+    card.append(main);
+    const sub = el("div", "task-sub");
+    if (metaText) sub.append(el("span", "task-meta", metaText));
+    const acts = el("div", "task-actions");
+    sub.append(acts);
+    card.append(sub);
+    return { card, acts, thumbs };
+  }
+  function feedAct(label, title, onClick) {
+    const button = el("button", "task-act", label);
+    button.type = "button";
+    if (title) button.title = title;
+    button.addEventListener("click", onClick);
+    return button;
+  }
+  function historyFigure(entry) {
+    const image = {
+      url: `/api/image?filename=${encodeURIComponent(entry.filename)}`,
+      thumbUrl: `/api/creator/thumb?filename=${encodeURIComponent(entry.filename)}&w=480`,
+      filename: entry.filename,
+      subfolder: "",
+    };
+    return feedFigure(image, { seed: entry.seed }, isBlurred(entry), entry);
+  }
+  function historyCard(group) {
+    const first = group[0];
+    const loraNames = (first.loras || []).map((id) => {
+      const info = loraById(id);
+      return info ? info.name : id;
+    });
+    const chips = [
+      workCheckpointName(first),
+      ...loraNames,
+      first.width && first.height ? `${first.width} x ${first.height}px` : "",
+    ];
+    const meta = [
+      first.seed != null ? `シード ${first.seed}` : "",
+      feedTimeText(first.created),
+    ].filter(Boolean).join(" · ");
+    let firstFigure = null;
+    const { card, acts, thumbs } = feedCardShell("画像", first.prompt, chips, meta, () => {
+      if (firstFigure) openImageViewer(first.filename, firstFigure);
+    });
+    card.dataset.history = "1";
+    group.forEach((entry) => {
+      const fig = historyFigure(entry);
+      if (!firstFigure) firstFigure = fig;
+      thumbs.append(fig);
+      feedState.shown.add(entry.filename);
+    });
+    acts.append(
+      feedAct("コピー", "プロンプトをコピー", () => copyPromptText(first.prompt)),
+      feedAct("詳細", "ビューアで開く", () => {
+        if (firstFigure) openImageViewer(first.filename, firstFigure);
+      }),
+      feedAct("再生成", "この設定でもう一度作る", () => regenerateWork(first.filename)),
+      feedAct("削除", "このタスクの画像を消す", () => {
+        deleteFigures([...thumbs.querySelectorAll("figure")]);
+      })
+    );
+    return card;
+  }
+  /* 古い順（チャット式）に並んだノード列を作る。見出し＋カード。 */
+  function buildHistoryNodes(entriesAsc) {
+    const nodes = [];
+    let headingKey = null;
+    let current = null;
+    for (const entry of entriesAsc) {
+      if (!entry.filename || feedState.shown.has(entry.filename)) continue;
+      const dateKey = feedDateKey(entry.created);
+      const gkey = feedGroupKey(entry);
+      const canJoin = current && current.dateKey === dateKey && current.key === gkey
+        && ((entry.created || 0) - current.lastTime) <= 180;
+      if (canJoin) {
+        current.group.push(entry);
+        current.card.querySelector(".task-thumbs").append(historyFigure(entry));
+        feedState.shown.add(entry.filename);
+        current.lastTime = entry.created || 0;
+        current.card._feed.lastTime = current.lastTime;
+        continue;
+      }
+      if (headingKey !== dateKey) {
+        const heading = el("h4", "feed-date", feedDateLabel(entry.created));
+        heading.dataset.history = "1";
+        heading.dataset.datekey = dateKey;
+        nodes.push(heading);
+        headingKey = dateKey;
+      }
+      const group = [entry];
+      const card = historyCard(group);
+      card._feed = {
+        key: gkey, dateKey,
+        firstTime: entry.created || 0, lastTime: entry.created || 0, group,
+      };
+      nodes.push(card);
+      current = { card, group, key: gkey, dateKey, lastTime: entry.created || 0 };
+    }
+    return nodes;
+  }
+  function prependHistoryNodes(nodes) {
+    const galleryBox = q("#gallery");
+    if (!galleryBox || !nodes.length) return;
+    const scroller = document.querySelector("main");
+    const before = scroller ? scroller.scrollHeight : 0;
+    const firstHeading = galleryBox.querySelector(".feed-date");
+    const lastHeading = [...nodes].reverse().find((n) => n.classList && n.classList.contains("feed-date"));
+    if (firstHeading && lastHeading && lastHeading.dataset.datekey === firstHeading.dataset.datekey) {
+      nodes.splice(nodes.indexOf(lastHeading), 1);
+    }
+    const firstCard = galleryBox.querySelector(".task-card[data-history]");
+    const lastCard = [...nodes].reverse().find((n) => n._feed);
+    if (firstCard && firstCard._feed && lastCard) {
+      const a = lastCard._feed;
+      const b = firstCard._feed;
+      if (a.dateKey === b.dateKey && a.key === b.key && (b.firstTime - a.lastTime) <= 180) {
+        const target = firstCard.querySelector(".task-thumbs");
+        const srcThumbs = [...lastCard.querySelectorAll(".task-thumbs figure")];
+        srcThumbs.reverse().forEach((fig) => target.prepend(fig));
+        b.group = [...a.group, ...b.group];
+        b.firstTime = a.firstTime;
+        nodes.splice(nodes.indexOf(lastCard), 1);
+      }
+    }
+    const ref = galleryBox.firstChild;
+    nodes.forEach((node) => galleryBox.insertBefore(node, ref));
+    if (scroller) scroller.scrollTop += scroller.scrollHeight - before;
+  }
+  function scrollFeedBottom(smooth) {
+    const scroller = document.querySelector("main");
+    if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+  }
+  async function loadHistoryFeed(reset = false, more = false) {
+    const galleryBox = q("#gallery");
+    if (!galleryBox) return;
+    if (reset) {
+      galleryBox.querySelectorAll("[data-history]").forEach((node) => node.remove());
+      feedState.offset = 0;
+      feedState.total = 0;
+      feedState.done = false;
+      feedState.started = false;
+      const kept = new Set();
+      galleryBox.querySelectorAll("figure").forEach((fig) => {
+        if (fig.entry && fig.entry.image && fig.entry.image.filename) kept.add(fig.entry.image.filename);
+      });
+      feedState.shown = kept;
+    }
+    if (feedState.loading) return;
+    if (feedState.started && !more) return;
+    if (feedState.done) return;
+    if (!checkpointItems.length && !feedState.started) {
+      /* モデル名・LoRA名の解決には options の読み込みが要る。先に組むと
+         チップがファイル名のまま固定されるため、少し待ってから組み直す。 */
+      feedState.optionsWaits = (feedState.optionsWaits || 0) + 1;
+      if (feedState.optionsWaits <= 20) {
+        setTimeout(() => loadHistoryFeed(false, true), 700);
+        return;
+      }
+    }
+    feedState.loading = true;
+    try {
+      const data = await api(`/api/creator/works?offset=${feedState.offset}&limit=${FEED_PAGE}`);
+      const works = data.works || [];
+      feedState.total = data.total || 0;
+      const isFirst = feedState.offset === 0;
+      feedState.offset += works.length;
+      const nodes = buildHistoryNodes([...works].reverse());
+      if (isFirst) nodes.forEach((node) => galleryBox.append(node));
+      else prependHistoryNodes(nodes);
+      feedState.started = true;
+      const note = q("#feed-note");
+      if (data.building && !works.length) {
+        note.textContent = "作品を読み込んでいます。少し待つと続きが出ます。";
+        setTimeout(() => loadHistoryFeed(false, true), 2500);
+        return;
+      }
+      note.textContent = "";
+      feedState.done = feedState.offset >= feedState.total;
+      const moreBtn = q("#feed-more");
+      if (moreBtn) moreBtn.hidden = feedState.done;
+      if (isFirst && !feedState.scrolledOnce) {
+        feedState.scrolledOnce = true;
+        scrollFeedBottom(false);
+      }
+      if (feedState.scrollAfterLoad) {
+        feedState.scrollAfterLoad = false;
+        scrollFeedBottom(true);
+      }
+    } catch (error) {
+      q("#feed-note").textContent = error.message;
+    } finally {
+      feedState.loading = false;
+    }
+  }
+  window.refreshHistoryFeed = function (scrollBottom = false) {
+    if (scrollBottom) feedState.scrollAfterLoad = true;
+    loadHistoryFeed(true);
+  };
+  window.feedSyncAfterDelete = function () {
+    const galleryBox = q("#gallery");
+    if (!galleryBox) return;
+    const nodes = [...galleryBox.children];
+    nodes.forEach((node, index) => {
+      if (!node.classList.contains("feed-date")) return;
+      let hasCard = false;
+      for (let j = index + 1; j < nodes.length; j += 1) {
+        if (nodes[j].classList.contains("feed-date")) break;
+        if (nodes[j].classList.contains("task-card")) { hasCard = true; break; }
+      }
+      if (!hasCard) node.remove();
+    });
+  };
+  window.feedAddSession = function (images, settings, videos = []) {
+    const galleryBox = q("#gallery");
+    if (!galleryBox) return;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const dateKey = feedDateKey(nowSec);
+    const headings = galleryBox.querySelectorAll(".feed-date");
+    const lastHeading = headings[headings.length - 1];
+    if (!lastHeading || lastHeading.dataset.datekey !== dateKey) {
+      const heading = el("h4", "feed-date", feedDateLabel(nowSec));
+      heading.dataset.datekey = dateKey;
+      galleryBox.append(heading);
+    }
+    const kind = settings.kindLabel && settings.kindLabel.includes("動画") ? "動画"
+      : settings.kindLabel && settings.kindLabel !== "テキストから画像" ? settings.kindLabel : "画像";
+    const chips = [
+      settings.checkpointName || "",
+      ...((settings.loras || []).map((item) => item.name || item.id)),
+      settings.width && settings.height ? `${settings.width} x ${settings.height}px` : "",
+    ];
+    const meta = [
+      settings.seed != null && settings.seed !== -1 ? `シード ${settings.seed}` : "",
+      feedTimeText(nowSec),
+    ].filter(Boolean).join(" · ");
+    let firstFigure = null;
+    const { card, acts, thumbs } = feedCardShell(kind, settings.prompt, chips, meta, () => {
+      if (firstFigure && firstFigure.entry.image.filename) {
+        openImageViewer(firstFigure.entry.image.filename, firstFigure);
+      }
+    });
+    images.forEach((image) => {
+      const fig = feedFigure({ ...image, thumbUrl: image.url }, settings, false, null);
+      if (!firstFigure) firstFigure = fig;
+      thumbs.append(fig);
+      if (image.filename) feedState.shown.add(image.filename);
+    });
+    (videos || []).forEach((video) => thumbs.append(createVideoFigure(video, settings)));
+    acts.append(
+      feedAct("コピー", "プロンプトをコピー", () => copyPromptText(settings.prompt)),
+      feedAct("再生成", "同じ条件でもう一度作る", () => {
+        applySettings(settings);
+        form.requestSubmit();
+      }),
+      feedAct("削除", "このタスクの画像を消す", () => {
+        deleteFigures([...thumbs.querySelectorAll("figure")]);
+      })
+    );
+    galleryBox.append(card);
+    scrollFeedBottom(true);
+  };
+  /* ---- 全画面ビューア（本家式: 黒背景オーバーレイ＋右パネル＋下部固定の復元ボタン） ---- */
+  const viewerState = { items: [], index: 0, detail: null };
+  function openImageViewer(filename, figure) {
+    const card = figure ? figure.closest(".task-card") : null;
+    const figs = card ? [...card.querySelectorAll("figure")] : (figure ? [figure] : []);
+    const items = [];
+    figs.forEach((f) => {
+      if (f.entry && f.entry.image && f.entry.image.filename) {
+        items.push({ filename: f.entry.image.filename, created: f._workEntry ? f._workEntry.created : null });
+      }
+    });
+    if (!items.length && filename) items.push({ filename, created: null });
+    if (!items.length) return;
+    viewerState.items = items;
+    viewerState.index = Math.max(0, items.findIndex((it) => it.filename === filename));
+    q("#viewer").hidden = false;
+    document.body.classList.add("viewer-open");
+    showViewerItem();
+  }
+  window.openImageViewer = openImageViewer;
+  function closeViewer() {
+    q("#viewer").hidden = true;
+    document.body.classList.remove("viewer-open");
+    viewerState.detail = null;
+  }
+  function viewerStep(delta) {
+    const n = viewerState.items.length;
+    if (!n) return;
+    viewerState.index = (viewerState.index + delta + n) % n;
+    showViewerItem();
+  }
+  async function showViewerItem() {
+    const item = viewerState.items[viewerState.index];
+    if (!item) return;
+    q("#viewer-image").src = `/api/image?filename=${encodeURIComponent(item.filename)}`;
+    const dl = q("#viewer-download");
+    dl.href = `/api/image?filename=${encodeURIComponent(item.filename)}`;
+    dl.setAttribute("download", item.filename);
+    const dots = q("#viewer-dots");
+    dots.replaceChildren();
+    viewerState.items.forEach((_, i) => {
+      const dot = el("button", "viewer-dot" + (i === viewerState.index ? " on" : ""));
+      dot.type = "button";
+      dot.setAttribute("aria-label", `${i + 1}枚目を表示`);
+      dot.addEventListener("click", () => {
+        viewerState.index = i;
+        showViewerItem();
+      });
+      dots.append(dot);
+    });
+    const multi = viewerState.items.length > 1;
+    q("#viewer-prev").style.display = multi ? "" : "none";
+    q("#viewer-next").style.display = multi ? "" : "none";
+    q("#viewer-note").textContent = "読み込んでいます…";
+    viewerState.detail = null;
+    try {
+      const d = await api(`/api/creator/work?filename=${encodeURIComponent(item.filename)}`);
+      const current = viewerState.items[viewerState.index];
+      if (!current || current.filename !== item.filename) return;
+      viewerState.detail = d;
+      renderViewerDetail(d, item);
+      q("#viewer-note").textContent = "";
+    } catch (error) {
+      q("#viewer-note").textContent = error.message;
+    }
+  }
+  function factCell(label, value) {
+    const cell = el("div", "fact-cell");
+    cell.append(el("span", "fact-label", label));
+    const val = el("div", "fact-value");
+    if (typeof value === "string") val.textContent = value;
+    else if (value) val.append(value);
+    cell.append(val);
+    return cell;
+  }
+  function renderViewerDetail(d, item) {
+    q("#viewer-prompt").textContent = d.prompt || "（プロンプトを読み取れませんでした）";
+    const negWrap = q("#viewer-negative-wrap");
+    if (d.negative) {
+      negWrap.hidden = false;
+      q("#viewer-negative").textContent = d.negative;
+    } else {
+      negWrap.hidden = true;
+    }
+    const facts = q("#viewer-facts");
+    facts.replaceChildren();
+    const ckpt = checkpointItems.find((it) => it.id === d.checkpoint);
+    const ckptVal = document.createElement("span");
+    ckptVal.className = "fact-model";
+    if (ckpt && ckpt.preview) {
+      const im = document.createElement("img");
+      im.src = ckpt.preview;
+      im.alt = "";
+      ckptVal.append(im);
+    }
+    ckptVal.append(document.createTextNode(ckpt ? ckpt.name : (d.checkpoint || "不明")));
+    const createdSec = d.created || item.created;
+    facts.append(
+      factCell("創作タイプ", "画像生成"),
+      factCell("作成日時", createdSec ? new Date(createdSec * 1000).toLocaleString("ja-JP") : "不明"),
+      factCell("画像サイズ", d.width && d.height ? `${d.width} x ${d.height}px` : "不明"),
+      factCell("シード", d.seed != null ? String(d.seed) : "不明"),
+      factCell("サンプラー", d.sampler || "不明"),
+      factCell("ステップ", d.steps != null ? String(d.steps) : "不明"),
+      factCell("CFGスケール", d.cfg != null ? String(d.cfg) : "不明"),
+      factCell("Checkpoint", ckptVal)
+    );
+    const loraCell = el("div", "fact-cell wide");
+    loraCell.append(el("span", "fact-label", "LoRA"));
+    const loraVal = el("div", "fact-value");
+    if ((d.loras || []).length) {
+      d.loras.forEach((entry) => {
+        const info = loraById(entry.id);
+        const cardEl = el("span", "fact-lora");
+        if (info && info.preview) {
+          const im = document.createElement("img");
+          im.src = info.preview;
+          im.alt = "";
+          cardEl.append(im);
+        }
+        cardEl.append(el("span", "", `${info ? info.name : entry.id} · Strength ${Number(entry.strength).toFixed(2)}`));
+        loraVal.append(cardEl);
+      });
+    } else {
+      loraVal.textContent = "なし";
+    }
+    loraCell.append(loraVal);
+    facts.append(loraCell);
+  }
+  q("#viewer-close").addEventListener("click", closeViewer);
+  q("#viewer-prev").addEventListener("click", () => viewerStep(-1));
+  q("#viewer-next").addEventListener("click", () => viewerStep(1));
+  q("#viewer-copy").addEventListener("click", () => {
+    if (viewerState.detail) copyPromptText(viewerState.detail.prompt);
+  });
+  q("#viewer-prompt-copy").addEventListener("click", () => {
+    if (viewerState.detail) copyPromptText(viewerState.detail.prompt);
+  });
+  q("#viewer-create").addEventListener("click", () => {
+    const d = viewerState.detail;
+    if (!d) return;
+    closeViewer();
+    applyWorkSettings(d, false);
+  });
+  document.addEventListener("keydown", (event) => {
+    const viewer = q("#viewer");
+    if (!viewer || viewer.hidden) return;
+    if (event.key === "Escape") closeViewer();
+    else if (event.key === "ArrowLeft") viewerStep(-1);
+    else if (event.key === "ArrowRight") viewerStep(1);
+  });
+  q("#viewer-vary").addEventListener("click", () => {
+    const d = viewerState.detail;
+    if (!d) return;
+    closeViewer();
+    startVariationFromDetail("vary", d, 0);
+  });
+  q("#viewer-expand").addEventListener("click", () => {
+    const d = viewerState.detail;
+    if (!d) return;
+    const pad = Number(q("#viewer-pad").value);
+    closeViewer();
+    startVariationFromDetail("expand", d, pad);
+  });
+  const viewerFinishToggle = q("#viewer-finish-toggle");
+  viewerFinishToggle.addEventListener("click", () => {
+    const formBox = q("#viewer-finish-form");
+    formBox.hidden = !formBox.hidden;
+    viewerFinishToggle.setAttribute("aria-expanded", String(!formBox.hidden));
+  });
+  const viewerClear = q("#viewer-clear");
+  viewerClear.addEventListener("change", () => {
+    q("#viewer-clear-box").hidden = !viewerClear.checked;
+  });
+  q("#viewer-clear-threshold").addEventListener("input", () => {
+    q("#viewer-clear-value").textContent = q("#viewer-clear-threshold").value;
+  });
+  q("#viewer-finish").addEventListener("click", async () => {
+    const d = viewerState.detail;
+    if (!d) return;
+    const scale = Number(q("#viewer-scale").value);
+    const clear = viewerClear.checked;
+    const note = q("#viewer-finish-note");
+    if (!scale && !clear) {
+      note.textContent = "拡大か、色を透明にするか、どちらかを選んでください。";
+      return;
+    }
+    const btn = q("#viewer-finish");
+    btn.disabled = true;
+    btn.textContent = "仕上げています…";
+    try {
+      await apiPost("/api/images/finish", {
+        filename: d.filename,
+        subfolder: "",
+        scale,
+        model: q("#viewer-upscale-model").value,
+        clear,
+        color: q("#viewer-clear-color").value,
+        threshold: Number(q("#viewer-clear-threshold").value),
+      });
+      note.textContent = "できました。元の絵はそのままで、新しい PNG を同じ場所に保存しました。";
+      statusLine.classList.remove("error");
+      statusLine.textContent = "仕上げた絵を保存しました。";
+      if (typeof window.refreshHistoryFeed === "function") window.refreshHistoryFeed(false);
+    } catch (error) {
+      note.textContent = error.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "仕上げる";
+    }
   });
 
-  /* ---- 生成画面の「最近の作品」 ---- */
-  let createRecentLoaded = false;
-  async function loadCreateRecent() {
-    if (createRecentLoaded) return;
-    createRecentLoaded = true;
-    const box = q("#create-recent");
-    if (!box) return;
-    try {
-      const data = await api("/api/creator/works?limit=8");
-      fillWorks(box, data.works || []);
-      q("#create-recent-note").textContent = data.building && !(data.works || []).length
-        ? "作品を読み込んでいます。少し待ってから開き直してください。"
-        : "";
-    } catch (error) {
-      q("#create-recent-note").textContent = error.message;
-    }
+  function rerenderFeedBlur() {
+    document.querySelectorAll("#gallery .feed-fig").forEach((fig) => {
+      const entry = fig._workEntry;
+      if (!entry) return;
+      const clip = fig.querySelector(".thumb-clip");
+      if (!clip) return;
+      const should = isBlurred(entry);
+      const has = clip.classList.contains("nsfw-hide");
+      if (should && !has) {
+        clip.classList.add("nsfw-hide");
+        if (!clip.querySelector(".nsfw-label")) clip.append(el("span", "nsfw-label", "NSFW"));
+      } else if (!should && has) {
+        clip.classList.remove("nsfw-hide");
+        const label = clip.querySelector(".nsfw-label");
+        if (label) label.remove();
+      }
+    });
+  }
+  const feedMoreBtn = q("#feed-more");
+  if (feedMoreBtn) {
+    feedMoreBtn.addEventListener("click", () => loadHistoryFeed(false, true));
+  }
+  const inspTab = q("#feed-tab-insp");
+  if (inspTab) {
+    inspTab.addEventListener("click", () => {
+      setView("top");
+      const worksTab = document.querySelector('.top-tab[data-ttab="works"]');
+      if (worksTab) worksTab.click();
+    });
   }
 
   /* ---- モデルカード ---- */
@@ -4540,7 +5445,7 @@ function setupTraining() {
     }
     prompt.focus();
   });
-  ["#nsfw-blur-top", "#nsfw-blur-creator", "#nsfw-blur-live-top", "#nsfw-blur-live-models"].forEach((sel) => {
+  ["#nsfw-blur-top", "#nsfw-blur-creator", "#nsfw-blur-live-top", "#nsfw-blur-live-models", "#nsfw-blur-create"].forEach((sel) => {
     const box = q(sel);
     if (box) box.addEventListener("change", () => setBlurNsfw(box.checked));
   });
