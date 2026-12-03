@@ -512,62 +512,293 @@
     </div>
   </section>
 
-  <section id="view-top" class="page-view" hidden>
-    <div class="page-inner">
-      <header class="page-head">
-        <div>
-          <p class="eyebrow">ATELIER R</p>
-          <h2 class="page-title">トップ</h2>
-        </div>
-        <p class="hint">新着の作品、モデル、クリエイターへの入口です。</p>
-        <div class="balance-bar"><span>スタミナ <b>∞</b></span><span>クレジット <b>∞</b></span></div>
-      </header>
-      <div class="top-tabs" role="group" aria-label="トップの表示切替">
-        <button type="button" class="top-tab" data-ttab="models" aria-pressed="true">モデル</button>
-        <button type="button" class="top-tab" data-ttab="works" aria-pressed="false">インスピレーション</button>
-        <button type="button" class="top-tab" data-ttab="apps" aria-pressed="false">クイックツール</button>
-        <button type="button" class="top-tab" data-ttab="creators" aria-pressed="false">クリエイター</button>
-      </div>
-      <div id="top-sec-models" class="top-sec">
-        <div id="top-models" class="models-grid top-models-grid"></div>
-        <p id="top-models-note" class="hint"></p>
-        <div class="live-head">
-          <h3 class="live-title">Civitai ライブ</h3>
-          <div class="chip-row live-sort" role="group" aria-label="Civitai ライブの並び替え">
-            <button type="button" class="chip live-sort-chip" data-sort="newest" aria-pressed="true">新着</button>
-            <button type="button" class="chip live-sort-chip" data-sort="downloaded" aria-pressed="false">人気（DL数）</button>
-            <button type="button" class="chip live-sort-chip" data-sort="rated" aria-pressed="false">評価</button>
+  <section id="view-top" class="page-view home-view" hidden>
+    <header class="home-header">
+      <button id="home-burger" type="button" aria-label="ナビを開閉する">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg>
+      </button>
+      <span class="home-logo">Atelier <em>R</em></span>
+      <div class="home-search">
+        <form id="home-search-form" class="home-search-bar">
+          <select id="home-search-scope" aria-label="検索の対象">
+            <option value="all">すべて</option>
+            <option value="models">モデル</option>
+            <option value="loras">LoRA</option>
+            <option value="works">作品</option>
+          </select>
+          <svg class="home-search-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10 3a7 7 0 1 0 4.4 12.5l4.5 4.5 1.4-1.4-4.5-4.5A7 7 0 0 0 10 3zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10z"/></svg>
+          <input id="home-search-q" type="search" placeholder="検索" autocomplete="off">
+          <button type="submit" class="home-search-go">AI検索</button>
+        </form>
+        <div id="home-search-drop" class="home-search-drop" hidden>
+          <div class="hs-sec" id="hs-results-sec" hidden>
+            <p class="hs-head">ローカルのモデル</p>
+            <div id="hs-results" class="hs-list"></div>
           </div>
-          <label class="nsfw-toggle"><input type="checkbox" id="nsfw-blur-live-top" checked> NSFWをぼかす</label>
-        </div>
-        <div id="top-live-grid" class="models-grid"></div>
-        <p id="top-live-note" class="hint">Civitai の最新モデルを読み込んでいます…</p>
-      </div>
-      <div id="top-sec-works" class="top-sec" hidden>
-        <div class="feed-bar">
-          <div class="feed-tabs" role="group" aria-label="作品の並び替え">
-            <button type="button" class="feed-tab" data-feed="recommend" aria-pressed="true">おすすめ</button>
-            <button type="button" class="feed-tab" data-feed="new" aria-pressed="false">新着</button>
-            <button type="button" class="feed-tab" data-feed="popular" aria-pressed="false">人気</button>
+          <div class="hs-sec" id="hs-history-sec" hidden>
+            <p class="hs-head">検索履歴 <button id="hs-clear" type="button" class="hs-clear">すべて消す</button></p>
+            <div id="hs-history" class="hs-chips"></div>
           </div>
-          <label class="nsfw-toggle"><input type="checkbox" id="nsfw-blur-top" checked> NSFWをぼかす</label>
+          <div class="hs-sec">
+            <p class="hs-head">最近使用したモデル / LoRA</p>
+            <div id="hs-recent" class="hs-list"></div>
+            <p id="hs-recent-note" class="hint"></p>
+          </div>
+          <div class="hs-sec" id="hs-popular-sec" hidden>
+            <p class="hs-head">Civitai の人気モデル</p>
+            <div id="hs-popular" class="hs-chips"></div>
+          </div>
         </div>
-        <p class="hint feed-note">ぼかしの判定は、生成プロンプトに含まれるキーワードによる目安です（プロンプトに現れない内容は判定できません）。</p>
-        <div id="top-works" class="works-grid"></div>
-        <p id="top-works-note" class="hint"></p>
       </div>
-      <div id="top-sec-apps" class="top-sec" hidden>
-        <div id="top-apps" class="apps-grid"></div>
+      <div class="home-head-spacer"></div>
+      <div class="home-create">
+        <button id="home-create-main" type="button" class="home-create-main">作成</button>
+        <button id="home-create-arrow" type="button" class="home-create-arrow" aria-expanded="false" aria-label="作成メニューを開く">▼</button>
+        <div id="home-create-menu" class="home-pop" hidden>
+          <button type="button" data-cact="image">画像生成</button>
+          <button type="button" data-cact="video">動画生成</button>
+          <a href="http://localhost:8188" target="_blank" rel="noopener noreferrer">ComfyUI</a>
+          <button type="button" data-cact="models">モデル</button>
+          <button type="button" data-cact="character">AIキャラクターを作成</button>
+        </div>
       </div>
-      <div id="top-sec-creators" class="top-sec" hidden>
-        <div id="top-creators" class="creators-row"></div>
-        <p class="hint">いいね・お気に入り・閲覧数などの数字は、疑似SeaArtの演出表示です（作品数・使用回数は実数）。</p>
+      <div class="home-avatar-wrap">
+        <button id="home-avatar-btn" type="button" aria-expanded="false" aria-label="アカウントメニューを開く">
+          <img src="/olivia-preview.png" alt="">
+          <span class="home-avatar-caret">▼</span>
+        </button>
+        <div id="home-avatar-menu" class="home-pop home-avatar-menu" hidden>
+          <div class="ham-head">
+            <img src="/olivia-preview.png" alt="">
+            <div>
+              <strong>オリヴィア・フォン・エクレシア</strong>
+              <span>@olivia</span>
+            </div>
+          </div>
+          <dl class="ham-stats">
+            <div><dt>作品</dt><dd id="ham-works">…</dd></div>
+            <div><dt>Checkpoint</dt><dd id="ham-ckpt">…</dd></div>
+            <div><dt>LoRA</dt><dd id="ham-lora">…</dd></div>
+          </dl>
+          <button type="button" id="ham-open-creator" class="ham-open">クリエイターページを開く</button>
+        </div>
+      </div>
+    </header>
+    <div class="home-body">
+      <nav id="home-nav" class="home-nav" aria-label="ホームのナビ">
+        <div class="hn-group">
+          <button type="button" class="hn-item is-active" data-hnav="home">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3l9 8h-3v9h-4v-6H10v6H6v-9H3l9-8z"/></svg>
+            <span>ホーム</span>
+          </button>
+        </div>
+        <div class="hn-group">
+          <p class="hn-head">作成</p>
+          <button type="button" class="hn-item" data-hnav="image">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm4.5 3A1.5 1.5 0 1 0 10 8.5 1.5 1.5 0 0 0 8.5 7zM21 17.3l-4.6-4.6a1 1 0 0 0-1.4 0L8 19.7V19h13v-1.7zM3 19v-.3l5.2-5.2a1 1 0 0 1 1.4 0L13 17H3v2z"/></svg>
+            <span>画像生成</span>
+          </button>
+          <button type="button" class="hn-item" data-hnav="video">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 5h12a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm13 4.2l4-2.7v11l-4-2.7V9.2zM10 9.2v5.6L14.5 12 10 9.2z"/></svg>
+            <span>動画生成</span>
+          </button>
+          <button type="button" class="hn-item" data-hnav="lora">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 7.5 12 4l8 3.5-8 3.5-8-3.5Zm0 4.5 8 3.5 8-3.5v2L12 18l-8-3.5v-2Zm0 4.5 8 3.5 8-3.5v2L12 22.5 4 19v-2.5Z"/></svg>
+            <span>LoRA学習</span>
+          </button>
+        </div>
+        <div class="hn-group">
+          <p class="hn-head">探す</p>
+          <button type="button" class="hn-item" data-hnav="insp">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8L12 2zm7 11l.9 3.1L23 17l-3.1.9L19 21l-.9-3.1L15 17l3.1-.9L19 13zM5 15l.7 2.3L8 18l-2.3.7L5 21l-.7-2.3L2 18l2.3-.7L5 15z"/></svg>
+            <span>インスピレーション</span>
+          </button>
+          <button type="button" class="hn-item" data-hnav="models">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>
+            <span>モデル</span>
+          </button>
+          <button type="button" class="hn-item" data-hnav="characters">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 12a5 5 0 1 0-5-5 5 5 0 0 0 5 5zm0 2.5c-4.4 0-8 2.2-8 5v1h16v-1c0-2.8-3.6-5-8-5z"/></svg>
+            <span>キャラクター</span>
+          </button>
+        </div>
+        <div class="hn-group">
+          <p class="hn-head">コミュニティ</p>
+          <button type="button" class="hn-item" data-hnav="hub">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8.5 11a3.5 3.5 0 1 0-3.5-3.5A3.5 3.5 0 0 0 8.5 11zm7 0a3.5 3.5 0 1 0-3.5-3.5 3.5 3.5 0 0 0 3.5 3.5zM2 19.5v.5h9v-1.5c0-2.3-2.7-4-6-4-1.1 0-2.1.2-3 .5v4.5zm20 0c-.9-.3-1.9-.5-3-.5-3.3 0-6 1.7-6 4V20h9v-.5zM8.5 13.5c-2.9 0-5.5 1.3-5.5 3V17h11v-.5c0-1.7-2.6-3-5.5-3z" transform="scale(0.92) translate(1,1)"/></svg>
+            <span>クリエイターハブ</span>
+          </button>
+        </div>
+        <div class="hn-group">
+          <button type="button" class="hn-item" data-hnav="mypage">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 5a3.5 3.5 0 1 1-3.5 3.5A3.5 3.5 0 0 1 12 7zm0 13.2c-2.4 0-4.6-1-6.1-2.7A6.9 6.9 0 0 1 12 15a6.9 6.9 0 0 1 6.1 2.5A8 8 0 0 1 12 20.2z"/></svg>
+            <span>マイページ</span>
+          </button>
+          <div class="hn-pop-wrap">
+            <button type="button" class="hn-item" data-hnav="lab" aria-expanded="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10 2v2h4V2h-4zM9 4H7v2h2v5.5L4.6 19a2 2 0 0 0 1.8 3h11.2a2 2 0 0 0 1.8-3L15 11.5V6h2V4h-2a3 3 0 0 0-3-3 3 3 0 0 0-3 3zm3 9l3.4 6H8.6L12 13z" transform="scale(0.95) translate(0.6,0.6)"/></svg>
+              <span>ラボ</span>
+              <span class="hn-arrow">›</span>
+            </button>
+            <div id="home-lab-pop" class="hn-pop" hidden>
+              <a href="https://hazechat.ai" target="_blank" rel="noopener noreferrer">HazeChat</a>
+              <a href="https://seabell.com" target="_blank" rel="noopener noreferrer">AI小説（SeaBell）</a>
+              <a href="https://seagames.com" target="_blank" rel="noopener noreferrer">AIゲーム（SeaGames）</a>
+              <a href="https://seavideo.ai" target="_blank" rel="noopener noreferrer">AIフィルム（Seavideo）</a>
+            </div>
+          </div>
+          <div class="hn-pop-wrap">
+            <button type="button" class="hn-item" data-hnav="more" aria-expanded="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 10a2 2 0 1 0 2 2 2 2 0 0 0-2-2zm7 0a2 2 0 1 0 2 2 2 2 0 0 0-2-2zm7 0a2 2 0 1 0 2 2 2 2 0 0 0-2-2z" transform="translate(0,1)"/></svg>
+              <span>もっと見る</span>
+              <span class="hn-arrow">›</span>
+            </button>
+            <div id="home-more-pop" class="hn-pop" hidden>
+              <a href="https://alphascript.jp/" target="_blank" rel="noopener noreferrer">ブログ（Alpha Script）</a>
+            </div>
+          </div>
+        </div>
+        <div class="hn-foot">
+          <div class="hn-sns">
+            <a class="hn-sns-x" href="https://x.com/kuromaru_web" target="_blank" rel="noopener noreferrer" title="X @kuromaru_web">X</a>
+            <a class="hn-sns-note" href="https://note.com/alphascript" target="_blank" rel="noopener noreferrer" title="note">note</a>
+            <a class="hn-sns-sea" href="https://www.seaart.ai/user/13350257add7eef8a74d837661071ccf" target="_blank" rel="noopener noreferrer" title="SeaArt">Sea</a>
+            <a class="hn-sns-blog" href="https://alphascript.jp/" target="_blank" rel="noopener noreferrer" title="ブログ">Blog</a>
+          </div>
+        </div>
+      </nav>
+      <div id="home-scroll" class="home-scroll">
+        <div class="home-inner">
+          <div class="home-hero">
+            <div class="hero-cards">
+              <button type="button" class="hero-card hero-image" data-hero="image">
+                <strong>画像生成</strong>
+                <span>AIにおまかせ、一瞬で画像完成</span>
+                <img class="hero-thumb" alt="" hidden>
+              </button>
+              <button type="button" class="hero-card hero-video" data-hero="video">
+                <strong>動画生成</strong>
+                <span>ワンクリックで、リアル動画作成</span>
+                <img class="hero-thumb" alt="" hidden>
+              </button>
+              <a class="hero-card hero-comfy" href="http://localhost:8188" target="_blank" rel="noopener noreferrer">
+                <strong>ComfyUI</strong>
+                <span>ノードで組む、自由自在のワークフロー</span>
+                <img class="hero-thumb" alt="" hidden>
+              </a>
+            </div>
+            <aside class="home-recent">
+              <p class="home-recent-title">最近使用した</p>
+              <div id="home-recent-row" class="home-recent-row"></div>
+              <p id="home-recent-note" class="hint"></p>
+            </aside>
+          </div>
+          <h2 class="home-h">多機能AI創作コミュニティ <span class="home-h-mark">💡</span></h2>
+          <div class="home-carousel-wrap">
+            <div id="home-carousel" class="home-carousel"></div>
+            <button id="home-carousel-next" type="button" aria-label="カルーセルを次へ送る">›</button>
+          </div>
+          <div class="home-feed-tabs" role="group" aria-label="ホームのフィード切替">
+            <button type="button" class="home-tab" data-htab="follow" aria-pressed="false">フォロー中</button>
+            <button type="button" class="home-tab" data-htab="tools" aria-pressed="true">クイックツール</button>
+            <button type="button" class="home-tab" data-htab="models" aria-pressed="false">モデル</button>
+            <button type="button" class="home-tab" data-htab="insp" aria-pressed="false">インスピレーション</button>
+            <button type="button" class="home-tab" data-htab="events" aria-pressed="false">イベント</button>
+          </div>
+          <section id="home-sec-follow" class="home-sec" hidden>
+            <div class="chip-row home-follow-filters" role="group" aria-label="フォロー中の絞り込み">
+              <button type="button" class="chip" data-ffilter="all" aria-pressed="true">すべて</button>
+              <button type="button" class="chip" data-ffilter="tools" aria-pressed="false">クイックツール</button>
+              <button type="button" class="chip" data-ffilter="models" aria-pressed="false">モデル</button>
+              <button type="button" class="chip" data-ffilter="posts" aria-pressed="false">ポスト</button>
+              <button type="button" class="chip" data-ffilter="characters" aria-pressed="false">AIキャラクター</button>
+            </div>
+            <div id="follow-block-characters" class="follow-block">
+              <div id="top-creators" class="creators-row"></div>
+            </div>
+            <div id="follow-block-models" class="follow-block">
+              <h3 class="home-subh">3人のモデル / LoRA</h3>
+              <div id="follow-models" class="models-grid"></div>
+            </div>
+            <div id="follow-block-posts" class="follow-block">
+              <h3 class="home-subh">3人の作品</h3>
+              <div id="follow-works" class="works-grid"></div>
+              <p id="follow-works-note" class="hint"></p>
+            </div>
+            <div id="follow-block-tools" class="follow-block">
+              <h3 class="home-subh">クイックツール</h3>
+              <div id="follow-apps" class="apps-grid"></div>
+            </div>
+            <p class="hint">いいね・お気に入り・閲覧数などの数字は、疑似SeaArtの演出表示です（作品数・使用回数は実数）。</p>
+          </section>
+          <section id="home-sec-tools" class="home-sec">
+            <div id="top-apps" class="apps-grid"></div>
+          </section>
+          <section id="home-sec-models" class="home-sec" hidden>
+            <div id="top-models" class="models-grid top-models-grid"></div>
+            <p id="top-models-note" class="hint"></p>
+            <div class="live-head">
+              <h3 class="live-title">Civitai ライブ</h3>
+              <div class="chip-row live-sort" role="group" aria-label="Civitai ライブの並び替え">
+                <button type="button" class="chip live-sort-chip" data-sort="newest" aria-pressed="true">新着</button>
+                <button type="button" class="chip live-sort-chip" data-sort="downloaded" aria-pressed="false">人気（DL数）</button>
+                <button type="button" class="chip live-sort-chip" data-sort="rated" aria-pressed="false">評価</button>
+              </div>
+              <label class="nsfw-toggle"><input type="checkbox" id="nsfw-blur-live-top" checked> NSFWをぼかす</label>
+            </div>
+            <div id="top-live-grid" class="models-grid"></div>
+            <p id="top-live-note" class="hint">Civitai の最新モデルを読み込んでいます…</p>
+          </section>
+          <section id="home-sec-insp" class="home-sec" hidden>
+            <div class="chip-row" id="insp-cats" role="group" aria-label="作品のカテゴリ">
+              <button type="button" class="chip" data-icat="all" aria-pressed="true">オススメ</button>
+              <button type="button" class="chip" data-icat="character" aria-pressed="false">キャラクター</button>
+              <button type="button" class="chip" data-icat="anime" aria-pressed="false">アニメ</button>
+              <button type="button" class="chip" data-icat="real" aria-pressed="false">リアル調</button>
+              <button type="button" class="chip" data-icat="animal" aria-pressed="false">アニマル</button>
+            </div>
+            <div class="feed-bar">
+              <div class="feed-tabs" role="group" aria-label="作品の並び替え">
+                <button type="button" class="feed-tab" data-feed="recommend" aria-pressed="true">おすすめ</button>
+                <button type="button" class="feed-tab" data-feed="new" aria-pressed="false">新着</button>
+                <button type="button" class="feed-tab" data-feed="popular" aria-pressed="false">人気</button>
+              </div>
+              <label class="nsfw-toggle"><input type="checkbox" id="nsfw-blur-top" checked> NSFWをぼかす</label>
+            </div>
+            <p class="hint feed-note">カテゴリとぼかしの判定は、生成プロンプトに含まれるキーワードによる目安です（プロンプトに現れない内容は判定できません）。</p>
+            <p id="top-works-search-note" class="hint" hidden></p>
+            <div id="top-works" class="works-grid"></div>
+            <p id="top-works-note" class="hint"></p>
+          </section>
+          <section id="home-sec-events" class="home-sec" hidden>
+            <div class="home-events-empty">
+              <p class="home-events-title">開催中のイベントはありません</p>
+              <p class="hint">Atelier R にイベント機能はまだありません。記事の公開予定は、note の公開カレンダーで管理しています。</p>
+            </div>
+          </section>
+          <footer class="home-footer">
+            <span>© 2026 Atelier R</span>
+            <nav class="home-footer-links">
+              <a href="https://alphascript.jp/" target="_blank" rel="noopener noreferrer">ブログ</a>
+              <a href="https://note.com/alphascript" target="_blank" rel="noopener noreferrer">note</a>
+              <a href="https://x.com/kuromaru_web" target="_blank" rel="noopener noreferrer">X</a>
+              <a href="https://www.seaart.ai/user/13350257add7eef8a74d837661071ccf" target="_blank" rel="noopener noreferrer">SeaArt</a>
+            </nav>
+          </footer>
+        </div>
       </div>
     </div>
     <form id="top-prompt-bar" class="top-prompt-bar">
+      <button type="button" class="tpb-icon" id="tpb-image" aria-label="画像生成を開く">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm4.5 3A1.5 1.5 0 1 0 10 8.5 1.5 1.5 0 0 0 8.5 7zM21 17.3l-4.6-4.6a1 1 0 0 0-1.4 0L8 19.7V19h13v-1.7zM3 19v-.3l5.2-5.2a1 1 0 0 1 1.4 0L13 17H3v2z"/></svg>
+      </button>
+      <button type="button" class="tpb-icon" id="tpb-video" aria-label="動画生成を開く">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 5h12a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm13 4.2l4-2.7v11l-4-2.7V9.2zM10 9.2v5.6L14.5 12 10 9.2z"/></svg>
+      </button>
       <input id="top-prompt-input" type="text" placeholder="何を創造したいですか？" autocomplete="off">
       <button type="submit" class="top-prompt-go">創作</button>
     </form>
+    <button type="button" id="home-top-btn" class="home-top-btn" hidden aria-label="上へ戻る">↑</button>
   </section>
   <section id="view-models" class="page-view" hidden>
     <div class="page-inner">

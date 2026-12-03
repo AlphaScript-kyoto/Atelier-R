@@ -3760,13 +3760,34 @@ function setupTraining() {
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { toast.hidden = true; }, 2200);
   }
+  let inspCat = "all";
+  let inspQuery = "";
+  function workIsRealistic(work) {
+    const text = `${work.prompt || ""} ${work.checkpoint || ""}`.toLowerCase();
+    return /realistic|photoreal|realvis|epicrealism|\bphoto\b/.test(text);
+  }
   function paintTopWorks() {
     const box = q("#top-works");
     if (!box) return;
     const items = [...topWorksCache];
     if (topFeedMode === "new") items.sort((a, b) => (b.created || 0) - (a.created || 0));
     if (topFeedMode === "popular") items.sort((a, b) => pseudo(b.filename + "like", 40, 900) - pseudo(a.filename + "like", 40, 900));
-    fillWorks(box, items);
+    let filtered = items;
+    if (inspQuery) {
+      const needle = inspQuery.toLowerCase();
+      filtered = filtered.filter((w) => String(w.prompt || "").toLowerCase().includes(needle));
+    }
+    if (inspCat === "character") filtered = filtered.filter((w) => workCreatorOf(w));
+    else if (inspCat === "anime") filtered = filtered.filter((w) => !workIsRealistic(w));
+    else if (inspCat === "real") filtered = filtered.filter((w) => workIsRealistic(w));
+    else if (inspCat === "animal") filtered = filtered.filter((w) => /\b(cat|dog|bird|rabbit|animal|pet|fox|horse)\b/i.test(String(w.prompt || "")));
+    fillWorks(box, filtered);
+    const note = q("#top-works-search-note");
+    if (note) {
+      const active = Boolean(inspQuery) || inspCat !== "all";
+      note.hidden = !active;
+      if (active) note.textContent = `絞り込み中: ${filtered.length} 件${inspQuery ? `（作品検索「${inspQuery}」）` : ""}`;
+    }
   }
   function refreshWorkGrids() {
     const topBox = q("#top-works");
@@ -4972,8 +4993,7 @@ function setupTraining() {
   if (inspTab) {
     inspTab.addEventListener("click", () => {
       setView("top");
-      const worksTab = document.querySelector('.top-tab[data-ttab="works"]');
-      if (worksTab) worksTab.click();
+      setHomeTab("insp");
     });
   }
 
@@ -5252,24 +5272,151 @@ function setupTraining() {
     return loras.filter((item) => item.id.toLowerCase().startsWith(key));
   }
 
-  /* ---- トップ ---- */
+  /* ---- トップ（ホーム: SeaArt ホーム再現 2026-12-03） ---- */
   let topLoaded = false;
-  async function loadTop() {
-    if (topLoaded) return;
-    topLoaded = true;
-    const worksBox = q("#top-works");
-    try {
-      const data = await api("/api/creator/works?limit=60");
-      topWorksCache = data.works || [];
-      paintTopWorks();
-      q("#top-works-note").textContent = data.building && !(data.works || []).length
-        ? "作品を読み込んでいます。少し待ってから開き直してください。"
-        : "";
-    } catch (error) {
-      q("#top-works-note").textContent = error.message;
+  let homeTab = "tools";
+  let followFilter = "all";
+
+  function scrollHomeTo(target) {
+    const sc = q("#home-scroll");
+    if (!sc || !target) return;
+    const scRect = sc.getBoundingClientRect();
+    const r = target.getBoundingClientRect();
+    sc.scrollTo({ top: Math.max(0, sc.scrollTop + (r.top - scRect.top) - 10), behavior: "smooth" });
+  }
+  function setHomeTab(key) {
+    homeTab = key;
+    document.querySelectorAll(".home-tab").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.htab === key)));
+    ["follow", "tools", "models", "insp", "events"].forEach((name) => {
+      const sec = q(`#home-sec-${name}`);
+      if (sec) sec.hidden = name !== key;
+    });
+  }
+  function goCreate(video) {
+    setView("create");
+    const btn = q(video ? "#mode-video" : "#mode-image");
+    if (btn) btn.click();
+  }
+
+  /* 最近使用したモデル／LoRA（生成履歴からの実データ） */
+  function recentUsedList(limit) {
+    const seen = new Set();
+    const out = [];
+    const works = [...topWorksCache].sort((a, b) => (b.created || 0) - (a.created || 0));
+    for (const work of works) {
+      const push = (kind, id) => {
+        if (!id || seen.has(kind + ":" + id)) return;
+        seen.add(kind + ":" + id);
+        out.push({ kind, id, thumb: work.filename });
+      };
+      push("checkpoints", work.checkpoint);
+      (work.loras || []).forEach((id) => push("loras", id));
+      if (out.length >= (limit || 15)) break;
     }
-    const apps = q("#top-apps");
-    apps.replaceChildren();
+    return out.slice(0, limit || 15);
+  }
+  function recentName(entry) {
+    if (entry.kind === "checkpoints") {
+      const info = checkpointItems.find((item) => item.id === entry.id);
+      return info && info.name ? info.name : String(entry.id || "").replace(/\.safetensors$/i, "");
+    }
+    const info = typeof loraById === "function" ? loraById(entry.id) : null;
+    return info && info.name ? info.name : String(entry.id || "").replace(/\.safetensors$/i, "");
+  }
+  function applyRecent(entry) {
+    if (entry.kind === "checkpoints") {
+      if (checkpointItems.some((item) => item.id === entry.id)) {
+        checkpointSelect.value = entry.id;
+        renderCheckpointCurrent();
+      }
+      setView("create");
+      statusLine.classList.remove("error");
+      statusLine.textContent = `${recentName(entry)} を基礎モデルに選びました。`;
+    } else {
+      setView("create");
+      if (typeof window.chooseLoraForCreate === "function") window.chooseLoraForCreate(entry.id, recentName(entry));
+    }
+  }
+  function renderHeroRecent() {
+    const row = q("#home-recent-row");
+    if (row) {
+      row.replaceChildren();
+      const list = recentUsedList(15);
+      const note = q("#home-recent-note");
+      if (note) note.textContent = list.length ? "" : "まだ生成履歴がありません。";
+      list.forEach((entry) => {
+        const btn = el("button", "recent-item");
+        btn.type = "button";
+        btn.title = recentName(entry);
+        const img = el("img");
+        img.loading = "lazy";
+        img.alt = "";
+        img.src = `/api/creator/thumb?filename=${encodeURIComponent(entry.thumb)}&w=160`;
+        btn.append(img, el("span", "recent-name", recentName(entry)), el("span", "recent-kind", entry.kind === "checkpoints" ? "モデル" : "LoRA"));
+        btn.addEventListener("click", () => applyRecent(entry));
+        row.append(btn);
+      });
+    }
+    const thumbs = [...topWorksCache].sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, 3);
+    document.querySelectorAll(".hero-thumb").forEach((img, i) => {
+      if (thumbs[i]) {
+        img.src = `/api/creator/thumb?filename=${encodeURIComponent(thumbs[i].filename)}&w=240`;
+        img.hidden = false;
+      }
+    });
+    renderSearchRecent();
+  }
+
+  /* 多機能カルーセル: プロモ型とモデル／APP型の混成（本家どおり） */
+  const HOME_PROMOS = [
+    { title: "Civitai ライブ", sub: "本家の新着・人気モデルを実データで表示", act: "live", tone: "t1" },
+    { title: "2人モード", sub: "2人のキャラクターを1枚に描く", act: "create", tone: "t2" },
+    { title: "LoRA学習", sub: "画風やキャラクターを覚えさせる", act: "lora", tone: "t3" },
+    { title: "装飾フレーム", sub: "作品にアニメーション枠を付ける", act: "frames", tone: "t4" },
+    { title: "BEN3 切り抜き", sub: "白背景からキャラクターを抜き出す", act: "comfy", tone: "t5" },
+    { title: "顔リファイン＋色グレーディング", sub: "生成後の仕上げ工程", act: "create", tone: "t6" },
+  ];
+  function promoCard(promo) {
+    const card = el("button", "promo-card " + promo.tone);
+    card.type = "button";
+    card.append(el("strong", "promo-title", promo.title), el("span", "promo-sub", promo.sub));
+    card.addEventListener("click", () => {
+      if (promo.act === "live") { setHomeTab("models"); scrollHomeTo(q("#top-live-grid")); }
+      else if (promo.act === "create") goCreate(false);
+      else if (promo.act === "lora") setView("lora");
+      else if (promo.act === "frames") setView("creator");
+      else if (promo.act === "comfy") window.open("http://localhost:8188", "_blank", "noopener");
+    });
+    return card;
+  }
+  function paintCarousel() {
+    const box = q("#home-carousel");
+    if (!box) return;
+    box.replaceChildren();
+    const locals = [];
+    if (modelsData) {
+      (modelsData.checkpoints || []).slice(0, 4).forEach((item) => locals.push(modelCard(item, "checkpoints")));
+      (modelsData.loras || []).slice(0, 6).forEach((item) => locals.push(modelCard(item, "loras")));
+    }
+    const live = liveData && liveData.models ? liveData.models.slice(0, 6).map((item) => modelCard(item, item.kind)) : [];
+    const seq = [];
+    HOME_PROMOS.forEach((promo, i) => {
+      seq.push(promoCard(promo));
+      const pool = i % 2 === 0 ? locals : live;
+      const sub = i % 2 === 0 ? live : locals;
+      for (let k = 0; k < 2; k++) {
+        const next = pool.length ? pool.shift() : (sub.length ? sub.shift() : null);
+        if (next) seq.push(next);
+      }
+    });
+    locals.forEach((c) => seq.push(c));
+    live.forEach((c) => seq.push(c));
+    seq.slice(0, 24).forEach((c) => box.append(c));
+  }
+
+  function renderAppTiles(container) {
+    if (!container) return;
+    container.replaceChildren();
     APPS.forEach((app) => {
       const tile = el(app.href ? "a" : "button", "app-tile");
       if (app.href) {
@@ -5281,30 +5428,12 @@ function setupTraining() {
         tile.addEventListener("click", () => setView(app.view));
       }
       tile.append(el("span", "app-mark", app.mark), el("strong", "", app.name), el("span", "app-desc", app.desc));
-      apps.append(tile);
+      container.append(tile);
     });
-    try {
-      const data = await loadModelsData();
-      if (data.civitaiBuilding) modelsPromise = null;
-      const row = q("#top-models");
-      row.replaceChildren();
-      // 本家どおり、DL済み・未DLを同じグリッドに混ぜる（Checkpoint → LoRA の並びは維持）。
-      [...(data.checkpoints || []).slice(0, 6).map((item) => modelCard(item, "checkpoints")),
-       ...((data.civitai || {}).checkpoints || []).slice(0, 4).map((item) => modelCard(item, "checkpoints")),
-       ...(data.loras || []).slice(0, 10).map((item) => modelCard(item, "loras")),
-       ...((data.civitai || {}).loras || []).slice(0, 8).map((item) => modelCard(item, "loras"))].forEach((card) => row.append(card));
-      const more = el("button", "app-tile models-more", "すべて見る");
-      more.type = "button";
-      more.addEventListener("click", () => setView("models"));
-      row.append(more);
-      q("#top-models-note").textContent = data.civitaiBuilding
-        ? "Civitai のモデル情報を取得しています。少し待ってから開き直してください。"
-        : "";
-    } catch (error) {
-      q("#top-models").textContent = error.message;
-    }
-    const creatorsBox = q("#top-creators");
-    creatorsBox.replaceChildren();
+  }
+  function renderCreatorCards(box) {
+    if (!box) return;
+    box.replaceChildren();
     for (const creator of CREATORS) {
       const card = el("div", "creator-card");
       const img = el("img", "creator-card-avatar");
@@ -5318,9 +5447,213 @@ function setupTraining() {
       open.type = "button";
       open.addEventListener("click", () => { currentCreator = creator.key; setView("creator"); });
       card.append(img, el("strong", "", creator.name), el("span", "hint", creator.handle), el("span", "creator-card-bio", creator.bio), count, open);
-      creatorsBox.append(card);
+      box.append(card);
     }
+  }
+  function paintFollowFilter() {
+    const show = (id, on) => { const n = q(id); if (n) n.hidden = !on; };
+    const f = followFilter;
+    show("#follow-block-characters", f === "all" || f === "characters");
+    show("#follow-block-models", f === "all" || f === "models");
+    show("#follow-block-posts", f === "all" || f === "posts");
+    show("#follow-block-tools", f === "all" || f === "tools");
+  }
+  function paintFollow() {
+    renderCreatorCards(q("#top-creators"));
+    const mbox = q("#follow-models");
+    if (mbox) {
+      mbox.replaceChildren();
+      const seen = new Set();
+      CREATORS.forEach((creator) => {
+        creatorModels(creator.key).forEach((item) => {
+          if (seen.has(item.id)) return;
+          seen.add(item.id);
+          mbox.append(modelCard(item, "loras"));
+        });
+      });
+    }
+    const wbox = q("#follow-works");
+    if (wbox) {
+      const mine = topWorksCache.filter((w) => workCreatorOf(w));
+      fillWorks(wbox, mine.slice(0, 24));
+      const note = q("#follow-works-note");
+      if (note) note.textContent = mine.length ? "" : "3人の LoRA で作った作品は、まだ見つかりませんでした。";
+    }
+    renderAppTiles(q("#follow-apps"));
+    paintFollowFilter();
+  }
+
+  async function loadTop() {
+    if (topLoaded) return;
+    topLoaded = true;
+    try {
+      const data = await api("/api/creator/works?limit=60");
+      topWorksCache = data.works || [];
+      paintTopWorks();
+      q("#top-works-note").textContent = data.building && !(data.works || []).length
+        ? "作品を読み込んでいます。少し待ってから開き直してください。"
+        : "";
+    } catch (error) {
+      q("#top-works-note").textContent = error.message;
+    }
+    api("/api/creator/works?creator=olivia&limit=1").then((data) => {
+      const n = q("#ham-works");
+      if (n) n.textContent = `${fmt(data.total)} 点`;
+    }).catch(() => {});
+    renderHeroRecent();
+    renderAppTiles(q("#top-apps"));
+    try {
+      const data = await loadModelsData();
+      if (data.civitaiBuilding) modelsPromise = null;
+      const row = q("#top-models");
+      row.replaceChildren();
+      [...(data.checkpoints || []).slice(0, 6).map((item) => modelCard(item, "checkpoints")),
+       ...((data.civitai || {}).checkpoints || []).slice(0, 4).map((item) => modelCard(item, "checkpoints")),
+       ...(data.loras || []).slice(0, 10).map((item) => modelCard(item, "loras")),
+       ...((data.civitai || {}).loras || []).slice(0, 8).map((item) => modelCard(item, "loras"))].forEach((card) => row.append(card));
+      const more = el("button", "app-tile models-more", "すべて見る");
+      more.type = "button";
+      more.addEventListener("click", () => setView("models"));
+      row.append(more);
+      q("#top-models-note").textContent = data.civitaiBuilding
+        ? "Civitai のモデル情報を取得しています。少し待ってから開き直してください。"
+        : "";
+      const ck = q("#ham-ckpt");
+      if (ck) ck.textContent = `${(data.checkpoints || []).length} 件`;
+      const lo = q("#ham-lora");
+      if (lo) lo.textContent = `${(data.loras || []).length} 件`;
+    } catch (error) {
+      q("#top-models").textContent = error.message;
+    }
+    paintFollow();
+    paintCarousel();
     loadLiveFeed();
+  }
+
+  /* ---- ホーム: ヘッダー検索 ---- */
+  const SEARCH_HISTORY_KEY = "atelier.searchHistory";
+  function searchHistory() {
+    try { return JSON.parse(localStorage.getItem(SEARCH_HISTORY_KEY) || "[]"); } catch (e) { return []; }
+  }
+  function saveSearchHistory(list) {
+    try { localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(list.slice(0, 12))); } catch (e) { /* 保存できなくても検索は動かす */ }
+  }
+  function renderSearchRecent() {
+    const box = q("#hs-recent");
+    if (!box) return;
+    box.replaceChildren();
+    const list = recentUsedList(8);
+    const note = q("#hs-recent-note");
+    if (note) note.textContent = list.length ? "" : "まだ生成履歴がありません。";
+    list.forEach((entry) => {
+      const row = el("button", "hs-row");
+      row.type = "button";
+      const img = el("img");
+      img.alt = "";
+      img.loading = "lazy";
+      img.src = `/api/creator/thumb?filename=${encodeURIComponent(entry.thumb)}&w=96`;
+      row.append(img, el("span", "hs-row-name", recentName(entry)), el("span", "hs-row-kind", entry.kind === "checkpoints" ? "モデル" : "LoRA"));
+      row.addEventListener("click", () => { closeSearchDrop(); applyRecent(entry); });
+      box.append(row);
+    });
+  }
+  function renderSearchPopular() {
+    const sec = q("#hs-popular-sec");
+    const box = q("#hs-popular");
+    if (!sec || !box) return;
+    const items = liveData && liveData.models ? liveData.models.slice(0, 10) : [];
+    sec.hidden = !items.length;
+    box.replaceChildren();
+    items.forEach((item) => {
+      const chip = el("button", "hs-chip-main solo", item.name || item.id);
+      chip.type = "button";
+      chip.addEventListener("click", () => runHomeSearch(item.name || item.id, "models"));
+      box.append(chip);
+    });
+  }
+  function renderSearchLocals() {
+    const sec = q("#hs-results-sec");
+    const box = q("#hs-results");
+    if (!sec || !box) return;
+    const input = q("#home-search-q");
+    const term = input ? input.value.trim().toLowerCase() : "";
+    if (!term || !modelsData) { sec.hidden = true; box.replaceChildren(); return; }
+    const hits = [];
+    (modelsData.checkpoints || []).forEach((item) => { if (String(item.name || item.id).toLowerCase().includes(term)) hits.push([item, "checkpoints"]); });
+    (modelsData.loras || []).forEach((item) => { if (String(item.name || item.id).toLowerCase().includes(term)) hits.push([item, "loras"]); });
+    sec.hidden = !hits.length;
+    box.replaceChildren();
+    hits.slice(0, 8).forEach(([item, kind]) => {
+      const row = el("button", "hs-row");
+      row.type = "button";
+      const prev = safeSrc(item.preview);
+      if (prev) {
+        const img = el("img");
+        img.alt = "";
+        img.src = prev;
+        row.append(img);
+      }
+      row.append(el("span", "hs-row-name", item.name || item.id), el("span", "hs-row-kind", kind === "loras" ? "LoRA" : "モデル"));
+      row.addEventListener("click", () => { closeSearchDrop(); openModel(item, kind); });
+      box.append(row);
+    });
+  }
+  function renderSearchDrop() {
+    const hist = searchHistory();
+    const hsec = q("#hs-history-sec");
+    if (hsec) {
+      hsec.hidden = !hist.length;
+      const box = q("#hs-history");
+      box.replaceChildren();
+      hist.forEach((term) => {
+        const chip = el("span", "hs-chip");
+        const main = el("button", "hs-chip-main", term);
+        main.type = "button";
+        main.addEventListener("click", () => runHomeSearch(term));
+        const del = el("button", "hs-chip-x", "×");
+        del.type = "button";
+        del.setAttribute("aria-label", `「${term}」を履歴から消す`);
+        del.addEventListener("click", () => { saveSearchHistory(searchHistory().filter((t) => t !== term)); renderSearchDrop(); });
+        chip.append(main, del);
+        box.append(chip);
+      });
+    }
+    renderSearchRecent();
+    renderSearchPopular();
+    renderSearchLocals();
+  }
+  function openSearchDrop() {
+    const d = q("#home-search-drop");
+    if (d) { renderSearchDrop(); d.hidden = false; }
+  }
+  function closeSearchDrop() {
+    const d = q("#home-search-drop");
+    if (d) d.hidden = true;
+  }
+  function runHomeSearch(term, scopeOverride) {
+    const query = String(term || "").trim();
+    if (!query) return;
+    const scope = scopeOverride || (q("#home-search-scope") ? q("#home-search-scope").value : "all");
+    const list = searchHistory().filter((t) => t !== query);
+    list.unshift(query);
+    saveSearchHistory(list);
+    closeSearchDrop();
+    if (scope === "works") {
+      inspQuery = query;
+      setView("top");
+      setHomeTab("insp");
+      paintTopWorks();
+      scrollHomeTo(q("#top-works"));
+      return;
+    }
+    inspQuery = "";
+    setView("models");
+    const form = q("#model-search");
+    const input = q("#model-search-q");
+    if (form && input) {
+      input.value = query;
+      form.requestSubmit();
+    }
   }
 
   /* ---- モデルビュー ---- */
@@ -5377,6 +5710,8 @@ function setupTraining() {
       const note = q(sel);
       if (note) note.textContent = noteText;
     });
+    paintCarousel();
+    renderSearchPopular();
   }
   function loadLiveFeed() {
     if (!livePromise) {
@@ -5544,17 +5879,141 @@ function setupTraining() {
       paintTopWorks();
     });
   });
-  /* トップのコンテンツタブ（本家の文法）: 主役セクションを切り替える。既定はモデルグリッド。 */
-  document.querySelectorAll(".top-tab").forEach((button) => {
+  /* ホームのフィードタブ（本家の文法）: 既定はクイックツール。 */
+  document.querySelectorAll(".home-tab").forEach((button) => {
+    button.addEventListener("click", () => setHomeTab(button.dataset.htab || "tools"));
+  });
+  document.querySelectorAll("[data-ffilter]").forEach((button) => {
     button.addEventListener("click", () => {
-      const key = button.dataset.ttab || "models";
-      document.querySelectorAll(".top-tab").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
-      ["models", "works", "apps", "creators"].forEach((name) => {
-        const sec = q(`#top-sec-${name}`);
-        if (sec) sec.hidden = name !== key;
-      });
+      followFilter = button.dataset.ffilter || "all";
+      document.querySelectorAll("[data-ffilter]").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+      paintFollowFilter();
     });
   });
+  document.querySelectorAll("[data-icat]").forEach((button) => {
+    button.addEventListener("click", () => {
+      inspCat = button.dataset.icat || "all";
+      document.querySelectorAll("[data-icat]").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+      paintTopWorks();
+    });
+  });
+  const carouselNext = q("#home-carousel-next");
+  if (carouselNext) carouselNext.addEventListener("click", () => {
+    const box = q("#home-carousel");
+    if (box) box.scrollBy({ left: Math.floor(box.clientWidth * 0.8), behavior: "smooth" });
+  });
+
+  /* ホーム: ヘッダー（バーガー／検索／作成／アバター） */
+  const burger = q("#home-burger");
+  if (burger) burger.addEventListener("click", () => {
+    const nav = q("#home-nav");
+    if (nav) nav.classList.toggle("is-collapsed");
+    ["#home-lab-pop", "#home-more-pop"].forEach((sel) => { const n = q(sel); if (n) n.hidden = true; });
+  });
+  const homeSearchForm = q("#home-search-form");
+  if (homeSearchForm) {
+    homeSearchForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      runHomeSearch(q("#home-search-q").value);
+    });
+    const input = q("#home-search-q");
+    input.addEventListener("focus", openSearchDrop);
+    input.addEventListener("input", renderSearchLocals);
+    input.addEventListener("keydown", (event) => { if (event.key === "Escape") closeSearchDrop(); });
+  }
+  const hsClear = q("#hs-clear");
+  if (hsClear) hsClear.addEventListener("click", () => { saveSearchHistory([]); renderSearchDrop(); });
+  const createMain = q("#home-create-main");
+  if (createMain) createMain.addEventListener("click", () => goCreate(false));
+  const createArrow = q("#home-create-arrow");
+  if (createArrow) createArrow.addEventListener("click", () => {
+    const menu = q("#home-create-menu");
+    const open = menu.hidden;
+    menu.hidden = !open;
+    createArrow.setAttribute("aria-expanded", String(open));
+  });
+  document.querySelectorAll("#home-create-menu [data-cact]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const act = btn.dataset.cact;
+      q("#home-create-menu").hidden = true;
+      createArrow.setAttribute("aria-expanded", "false");
+      if (act === "image") goCreate(false);
+      else if (act === "video") goCreate(true);
+      else if (act === "models") setView("models");
+      else if (act === "character") setView("creator");
+    });
+  });
+  const avatarBtn = q("#home-avatar-btn");
+  if (avatarBtn) avatarBtn.addEventListener("click", () => {
+    const menu = q("#home-avatar-menu");
+    const open = menu.hidden;
+    menu.hidden = !open;
+    avatarBtn.setAttribute("aria-expanded", String(open));
+  });
+  const hamOpen = q("#ham-open-creator");
+  if (hamOpen) hamOpen.addEventListener("click", () => {
+    q("#home-avatar-menu").hidden = true;
+    avatarBtn.setAttribute("aria-expanded", "false");
+    currentCreator = "olivia";
+    setView("creator");
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest(".home-search")) closeSearchDrop();
+    if (!event.target.closest(".home-create")) {
+      const m = q("#home-create-menu");
+      if (m) m.hidden = true;
+      if (createArrow) createArrow.setAttribute("aria-expanded", "false");
+    }
+    if (!event.target.closest(".home-avatar-wrap")) {
+      const m = q("#home-avatar-menu");
+      if (m) m.hidden = true;
+      if (avatarBtn) avatarBtn.setAttribute("aria-expanded", "false");
+    }
+    if (!event.target.closest(".hn-pop-wrap")) {
+      ["#home-lab-pop", "#home-more-pop"].forEach((sel) => { const n = q(sel); if (n) n.hidden = true; });
+    }
+  });
+
+  /* ホーム: 左ナビ */
+  document.querySelectorAll(".hn-item[data-hnav]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const act = btn.dataset.hnav;
+      if (act === "lab" || act === "more") {
+        const pop = q(act === "lab" ? "#home-lab-pop" : "#home-more-pop");
+        const open = pop.hidden;
+        ["#home-lab-pop", "#home-more-pop"].forEach((sel) => { const n = q(sel); if (n) n.hidden = true; });
+        if (open) {
+          const rect = btn.getBoundingClientRect();
+          pop.style.left = `${Math.floor(rect.right + 10)}px`;
+          pop.style.top = `${Math.floor(Math.max(8, Math.min(rect.top, window.innerHeight - 280)))}px`;
+          pop.hidden = false;
+        }
+        btn.setAttribute("aria-expanded", String(open));
+        return;
+      }
+      document.querySelectorAll(".hn-item").forEach((b) => b.classList.toggle("is-active", b === btn));
+      if (act === "home") { const sc = q("#home-scroll"); if (sc) sc.scrollTo({ top: 0, behavior: "smooth" }); }
+      else if (act === "image") goCreate(false);
+      else if (act === "video") goCreate(true);
+      else if (act === "lora") setView("lora");
+      else if (act === "insp") { setHomeTab("insp"); scrollHomeTo(q(".home-feed-tabs")); }
+      else if (act === "models") setView("models");
+      else if (act === "characters" || act === "hub" || act === "mypage") setView("creator");
+    });
+  });
+  document.querySelectorAll(".hero-card[data-hero]").forEach((card) => {
+    card.addEventListener("click", () => goCreate(card.dataset.hero === "video"));
+  });
+  const homeScrollEl = q("#home-scroll");
+  const homeTopBtn = q("#home-top-btn");
+  if (homeScrollEl && homeTopBtn) {
+    homeScrollEl.addEventListener("scroll", () => { homeTopBtn.hidden = homeScrollEl.scrollTop < 600; }, { passive: true });
+    homeTopBtn.addEventListener("click", () => homeScrollEl.scrollTo({ top: 0, behavior: "smooth" }));
+  }
+  const tpbImage = q("#tpb-image");
+  if (tpbImage) tpbImage.addEventListener("click", () => goCreate(false));
+  const tpbVideo = q("#tpb-video");
+  if (tpbVideo) tpbVideo.addEventListener("click", () => goCreate(true));
   q("#top-prompt-bar").addEventListener("submit", (event) => {
     event.preventDefault();
     const text = q("#top-prompt-input").value.trim();
