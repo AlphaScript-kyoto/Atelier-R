@@ -273,6 +273,11 @@ FACE_REFINE_DENOISE = 0.35
 FACE_REFINE_TARGET_SIDE = 768
 FACE_REFINE_EYE_SUFFIX = ", detailed eyes, beautiful detailed eyes"
 FACE_DETECT_MODEL_PATH = Path(__file__).resolve().parent / "anime_face_detect.onnx"
+COLOR_GRADE_V4_ANCHORS = ((0, 0), (60, 31), (120, 53), (170, 66), (205, 93), (230, 131), (252, 169), (255, 175))
+COLOR_GRADE_V4_HUE_LOW = 24.0
+COLOR_GRADE_V4_HUE_HIGH = 58.0
+COLOR_GRADE_V4_FEATHER = 8.0
+COLOR_GRADE_V4_OTHER_SCALE = 0.90
 FACE_DETECT_THRESHOLD = 0.28
 QUEUE_LIMIT = 10
 EXPAND_PADS = (128, 256, 384)
@@ -3033,6 +3038,51 @@ def refine_image_faces(path: Path, spec: dict) -> bool:
             refined_path.unlink(missing_ok=True)
 
 
+def apply_color_grade(path: Path, grade: str) -> bool:
+    """生成済み画像に色グレーディングをかける。彩度だけを操作し、色相・明度には触らない。"""
+    if grade != "v4":
+        return False
+    import numpy as np
+    from PIL import Image
+    from PIL.PngImagePlugin import PngInfo
+
+    image = Image.open(path)
+    saved_info = {key: value for key, value in image.info.items() if isinstance(value, str)}
+    hsv = np.asarray(image.convert("RGB").convert("HSV")).astype(np.float32)
+    hue_deg = hsv[..., 0] * (360.0 / 255.0)
+    sat = hsv[..., 1]
+    anchor_in = np.array([point[0] for point in COLOR_GRADE_V4_ANCHORS], dtype=np.float32)
+    anchor_out = np.array([point[1] for point in COLOR_GRADE_V4_ANCHORS], dtype=np.float32)
+    curved = np.interp(sat, anchor_in, anchor_out)
+    scaled = sat * COLOR_GRADE_V4_OTHER_SCALE
+    low = COLOR_GRADE_V4_HUE_LOW
+    high = COLOR_GRADE_V4_HUE_HIGH
+    feather = COLOR_GRADE_V4_FEATHER
+    weight = np.clip(
+        np.minimum(hue_deg - (low - feather), (high + feather) - hue_deg) / feather,
+        0.0,
+        1.0,
+    )
+    hsv[..., 1] = np.clip(np.rint(weight * curved + (1.0 - weight) * scaled), 0, 255)
+    result = Image.fromarray(hsv.astype(np.uint8), "HSV").convert("RGB")
+    if path.suffix.lower() == ".png" and saved_info:
+        pnginfo = PngInfo()
+        for key, value in saved_info.items():
+            pnginfo.add_text(key, value)
+        result.save(path, pnginfo=pnginfo)
+    else:
+        result.save(path)
+    return True
+
+
+def postprocess_stage(prompt_id: str) -> str:
+    with _refine_lock:
+        entry = _refine_jobs.get(prompt_id)
+    if entry is not None and entry.get("grade") and not entry.get("refine", True):
+        return "色味を整えています"
+    return "顔を整えています"
+
+
 def run_face_refine(prompt_id: str) -> None:
     with _refine_lock:
         entry = _refine_jobs.get(prompt_id)
@@ -3040,10 +3090,18 @@ def run_face_refine(prompt_id: str) -> None:
         return
     try:
         for image_path in entry.get("images") or []:
-            try:
-                refine_image_faces(Path(image_path), entry["spec"])
-            except Exception as error:  # リファインの失敗で生成全体は落とさない。
-                print(f"顔リファインを飛ばしました: {error}", flush=True)
+            target = Path(image_path)
+            if entry.get("refine", True):
+                try:
+                    refine_image_faces(target, entry["spec"])
+                except Exception as error:  # リファインの失敗で生成全体は落とさない。
+                    print(f"顔リファインを飛ばしました: {error}", flush=True)
+            grade = entry.get("grade")
+            if grade:
+                try:
+                    apply_color_grade(target, grade)
+                except Exception as error:  # グレーディングの失敗で生成全体は落とさない。
+                    print(f"色グレーディングを飛ばしました: {error}", flush=True)
     finally:
         with _refine_lock:
             entry["state"] = "done"
@@ -3700,7 +3758,7 @@ def job_status(prompt_id: str) -> dict:
         return running_status(prompt_id, known)
     if images and face_refine_pending(prompt_id, images):
         with _jobs_lock:
-            _stage[prompt_id] = "顔を整えています"
+            _stage[prompt_id] = postprocess_stage(prompt_id)
         return running_status(prompt_id, known)
     finish_job(prompt_id)
     folders = {image["subfolder"] for image in images}
@@ -4326,9 +4384,21 @@ class StudioHandler(BaseHTTPRequestHandler):
         face_refine = body.get("face_refine")
         if isinstance(face_refine, str):
             face_refine = face_refine.strip().lower() in {"true", "1", "yes"}
-        if for_muse and spec is not None and face_refine and str(body.get("mode") or "create") == "create":
+        color_grade = body.get("color_grade")
+        if isinstance(color_grade, str):
+            color_grade = color_grade.strip().lower()
+        if color_grade != "v4":
+            color_grade = None
+        want_refine = bool(face_refine) and spec is not None
+        if for_muse and (want_refine or color_grade) and str(body.get("mode") or "create") == "create":
             with _refine_lock:
-                _refine_jobs[prompt_id] = {"spec": spec, "state": "waiting", "images": []}
+                _refine_jobs[prompt_id] = {
+                    "spec": spec,
+                    "state": "waiting",
+                    "images": [],
+                    "refine": want_refine,
+                    "grade": color_grade,
+                }
         payload = {"prompt_id": prompt_id, "seed": seed, "width": size[0], "height": size[1], **extras}
         if for_muse:
             payload["status_url"] = f"/api/agent/jobs/{prompt_id}"
