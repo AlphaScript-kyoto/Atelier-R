@@ -435,6 +435,7 @@
         <p class="hint">新着の作品、モデル、クリエイターへの入口です。</p>
         <div class="balance-bar"><span>スタミナ <b>∞</b></span><span>クレジット <b>∞</b></span></div>
       </header>
+      <label class="nsfw-toggle"><input type="checkbox" id="nsfw-blur-top" checked> NSFWをぼかす</label>
       <h3 class="view-h">おすすめ作品</h3>
       <div id="top-works" class="works-grid"></div>
       <p id="top-works-note" class="hint"></p>
@@ -462,6 +463,10 @@
         <button type="button" class="chip" data-filter="checkpoints" aria-pressed="false">Checkpoint</button>
         <button type="button" class="chip" data-filter="loras" aria-pressed="false">LoRA</button>
       </div>
+      <form id="model-search" class="model-search">
+        <input id="model-search-q" type="search" placeholder="Civitai でモデルを検索（例: illustrious style）" autocomplete="off">
+        <button type="submit">検索</button>
+      </form>
       <div id="models-grid" class="models-grid"></div>
       <p id="models-note" class="hint"></p>
     </div>
@@ -474,6 +479,7 @@
         <button type="button" class="chip" data-ctab="works" aria-pressed="true">作品 <span id="creator-works-count"></span></button>
         <button type="button" class="chip" data-ctab="models" aria-pressed="false">LoRA・モデル <span id="creator-models-count"></span></button>
       </div>
+      <label class="nsfw-toggle"><input type="checkbox" id="nsfw-blur-creator" checked> NSFWをぼかす</label>
       <div id="creator-works" class="works-grid"></div>
       <button id="creator-more" type="button" hidden>もっと見る</button>
       <p id="creator-works-note" class="hint"></p>
@@ -485,7 +491,7 @@
     <button id="work-scrim" type="button" aria-label="閉じる"></button>
     <div class="work-layout">
       <div class="work-stage">
-        <img id="work-image" alt="作品">
+        <div id="work-frame-wrap" class="detail-frame"><img id="work-image" alt="作品"></div>
       </div>
       <div class="work-side">
         <button id="work-close" type="button" aria-label="閉じる">×</button>
@@ -496,6 +502,9 @@
         <p id="work-prompt" class="work-text"></p>
         <h3>避けたい内容</h3>
         <p id="work-negative" class="work-text"></p>
+        <h3>作品フレーム</h3>
+        <div id="work-frames" class="frame-choices"></div>
+        <p id="work-frame-note" class="hint"></p>
         <button id="work-create" type="button">この設定で作る</button>
         <p id="work-note" class="hint"></p>
       </div>

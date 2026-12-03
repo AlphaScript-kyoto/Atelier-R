@@ -900,6 +900,7 @@ def _scan_works_index(stamp: tuple[int, int]) -> None:
                 "seed": params["seed"],
                 "steps": params["steps"],
                 "loras": [item["id"] for item in params["loras"]],
+                "nsfw": work_is_nsfw(params["prompt"]),
             })
     with _works_index_lock:
         _works_index["stamp"] = stamp
@@ -971,6 +972,8 @@ def creator_work_detail(filename: str) -> dict | None:
         "cfg": params["cfg"],
         "sampler": params["sampler"],
         "creators": sorted(creator_keys_of([item["id"] for item in params["loras"]])),
+        "nsfw": work_is_nsfw(params["prompt"]),
+        "frame": read_work_frames()["applied"].get(filename, ""),
     }
 
 
@@ -1071,6 +1074,442 @@ def creator_thumb(filename: str, width: int) -> tuple[bytes, str] | None:
         pass
     return data, "image/jpeg"
 
+
+
+# ---- 第3弾: NSFW判定／作品フレーム／Civitai連携（2026-12-03 追加） ----
+
+# NSFW判定: 生成プロンプトに成人向けタグが含まれていればフラグを立てる。
+# プロンプトに現れない際どさは拾えない（過検出・見逃しがありうる前提の実用ライン）。
+NSFW_KEYWORDS = (
+    "nude", "nudity", "naked", "topless", "bottomless", "nipple", "nipples",
+    "areola", "areolae", "penis", "vagina", "pussy", "anus", "sex", "sexual",
+    "intercourse", "fellatio", "cunnilingus", "masturbation", "masturbating",
+    "orgasm", "cum", "semen", "bukkake", "paizuri", "handjob", "footjob",
+    "erection", "dildo", "vibrator", "nsfw", "spread pussy", "spread legs",
+    "ahegao", "sex toy", "anal", "deepthroat", "creampie",
+)
+_NSFW_PATTERN = re.compile(r"\b(" + "|".join(re.escape(word) for word in NSFW_KEYWORDS) + r")\b")
+
+
+def work_is_nsfw(prompt: str) -> bool:
+    if not prompt:
+        return False
+    return bool(_NSFW_PATTERN.search(prompt.lower()))
+
+
+# 作品フレーム（装飾）: 定義はコード側（CSSクラスと対応）、適用状態だけを保存する。
+WORK_FRAMES = [
+    {"id": "aurora", "name": "オーロラフロー", "rank": "S", "desc": "回転するオーロラのグラデーション"},
+    {"id": "goldcrest", "name": "ゴールドクレスト", "rank": "S", "desc": "金のオーロラ。差し色のアクセント"},
+    {"id": "shine", "name": "シャインスイープ", "rank": "A", "desc": "光の帯が斜めに流れ続ける"},
+    {"id": "frost", "name": "フロストエッジ", "rank": "A", "desc": "氷の縁が静かに瞬く"},
+    {"id": "neon", "name": "ネオンパルス", "rank": "B", "desc": "青いネオンの鼓動"},
+    {"id": "abyss", "name": "ディープアビス", "rank": "B", "desc": "深海の紺に、ゆるいきらめき"},
+]
+WORK_FRAME_IDS = {item["id"] for item in WORK_FRAMES}
+FRAMES_PATH = Path(__file__).resolve().parent / "work_frames.json"
+_frames_lock = threading.Lock()
+
+
+def read_work_frames() -> dict:
+    try:
+        data = json.loads(FRAMES_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"applied": {}}
+    applied = data.get("applied") if isinstance(data, dict) else None
+    if not isinstance(applied, dict):
+        return {"applied": {}}
+    return {"applied": {str(k): str(v) for k, v in applied.items() if str(v) in WORK_FRAME_IDS}}
+
+
+def work_frames_state() -> dict:
+    return {"frames": WORK_FRAMES, "applied": read_work_frames()["applied"]}
+
+
+def set_work_frame(filename: str, frame_id: str) -> dict:
+    if not filename or Path(filename).name != filename or not filename.startswith("studio_"):
+        raise ValueError("作品を確認してください。")
+    if not (OUTPUT_DIR / filename).is_file():
+        raise ValueError("作品が見つかりませんでした。")
+    if frame_id and frame_id not in WORK_FRAME_IDS:
+        raise ValueError("フレームを確認してください。")
+    with _frames_lock:
+        state = read_work_frames()
+        if frame_id:
+            state["applied"][filename] = frame_id
+        else:
+            state["applied"].pop(filename, None)
+        FRAMES_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    return work_frames_state()
+
+
+# Civitai 連携: 公開APIで表示データを取り、DLは押されたときだけ裏で実行する。
+CIVITAI_API_BASE = "https://civitai.com/api/v1"
+CIVITAI_TOKEN_PATH = ROOT / "civitai_token.txt"
+_civitai_cache: dict = {"stamp": None, "at": 0.0, "models": [], "building": False}
+_civitai_lock = threading.Lock()
+_civitai_jobs: dict[str, dict] = {}
+_civitai_jobs_lock = threading.Lock()
+
+
+def civitai_token() -> str:
+    """DL用のキーが置いてあれば読む。値はログ・画面・ファイルのどこにも出さない。"""
+    try:
+        text = CIVITAI_TOKEN_PATH.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return text.splitlines()[0].strip() if text else ""
+
+
+def civitai_get(path: str, params: dict | list | None = None, timeout: int = 25) -> dict:
+    url = CIVITAI_API_BASE + path
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    request = urllib.request.Request(url, headers={"User-Agent": "AtelierR/1.0 (local studio)"})
+    token = civitai_token()
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"Civitai へ接続できませんでした: {error.__class__.__name__}") from error
+    if not isinstance(data, dict):
+        raise RuntimeError("Civitai の応答を読めませんでした。")
+    return data
+
+
+def civitai_base_key(base_model: str) -> str:
+    text = (base_model or "").lower()
+    if "flux.2" in text or "klein" in text:
+        return "flux2"
+    if "flux" in text:
+        return "flux"
+    if "sdxl" in text or "illustrious" in text or "noobai" in text or "pony" in text:
+        return "sdxl"
+    if "sd 3" in text or "sd3" in text:
+        return "sd3"
+    if "sd 2" in text or "sd2" in text:
+        return "sd2"
+    if "sd 1.5" in text or "sd1.5" in text:
+        return "sd15"
+    return "unknown"
+
+
+def civitai_kind_of(model_type: str) -> str:
+    if model_type in ("LORA", "LoCon"):
+        return "loras"
+    if model_type == "Checkpoint":
+        return "checkpoints"
+    return ""
+
+
+def civitai_local_maps() -> tuple[dict, dict]:
+    """カードの出典URLから (model_id -> ローカル名) と ((model_id, version_id) -> ローカル名) を作る。"""
+    by_model: dict[str, str] = {}
+    by_version: dict[tuple[str, str], str] = {}
+    cards = read_cards()
+    for kind in ("checkpoints", "loras"):
+        for filename, card in (cards.get(kind) or {}).items():
+            if not isinstance(card, dict):
+                continue
+            url = str(card.get("url") or "")
+            model_id = _civitai_model_id(url)
+            if not model_id:
+                continue
+            by_model.setdefault(model_id, filename)
+            version_id = _civitai_version_id(url)
+            if version_id:
+                by_version.setdefault((model_id, version_id), filename)
+    return by_model, by_version
+
+
+def _civitai_card_record(model: dict, by_model: dict, by_version: dict) -> dict | None:
+    kind = civitai_kind_of(str(model.get("type") or ""))
+    if not kind:
+        return None
+    model_id = str(model.get("id") or "")
+    if not model_id:
+        return None
+    versions = [v for v in (model.get("modelVersions") or []) if isinstance(v, dict)]
+    if not versions:
+        return None
+    local_name = by_model.get(model_id, "")
+    chosen = None
+    if local_name:
+        cards = read_cards()
+        card = (cards.get(kind) or {}).get(local_name) or {}
+        wanted = _civitai_version_id(str(card.get("url") or "")) if isinstance(card, dict) else ""
+        for version in versions:
+            if str(version.get("id")) == wanted:
+                chosen = version
+                break
+    if chosen is None:
+        chosen = versions[0]
+    version_id = str(chosen.get("id") or "")
+    # カードはモデル単位の代表表示。ローカルに同モデルのファイルがあれば DL済みとする
+    # （バージョン単位の厳密な対応は詳細画面側で持つ）。
+    downloaded = bool(local_name)
+    images = [img for img in (chosen.get("images") or []) if isinstance(img, dict)]
+    preview = str(images[0].get("url") or "") if images else ""
+    stats = model.get("stats") or {}
+    creator = model.get("creator") or {}
+    return {
+        "id": f"civitai:{model_id}:{version_id}",
+        "kind": kind,
+        "name": str(model.get("name") or ""),
+        "version_name": str(chosen.get("name") or ""),
+        "preview": preview,
+        "source": "civitai",
+        "downloaded": downloaded,
+        "local_id": local_name if downloaded else "",
+        "civitai_model_id": model_id,
+        "civitai_version_id": version_id,
+        "base": civitai_base_key(str(chosen.get("baseModel") or "")),
+        "triggers": [str(word) for word in (chosen.get("trainedWords") or []) if str(word).strip()],
+        "rating": (stats.get("rating") if isinstance(stats, dict) else None),
+        "downloads": (stats.get("downloadCount") if isinstance(stats, dict) else None),
+        "favorites": (stats.get("thumbsUpCount") if isinstance(stats, dict) else None),
+        "creator_name": str(creator.get("username") or ""),
+        "creator_avatar": str(creator.get("image") or ""),
+        "uses": 0,
+        "url": f"https://civitai.com/models/{model_id}?modelVersionId={version_id}",
+    }
+
+
+def _scan_civitai_catalog(stamp: tuple) -> None:
+    by_model, by_version = civitai_local_maps()
+    records: list[dict] = []
+    seen: set[str] = set()
+    for model_id in sorted(by_model, key=lambda value: int(value) if value.isdigit() else 0):
+        if model_id in seen:
+            continue
+        seen.add(model_id)
+        try:
+            model = civitai_get(f"/models/{model_id}")
+        except RuntimeError:
+            continue
+        record = _civitai_card_record(model, by_model, by_version)
+        if record:
+            records.append(record)
+    with _civitai_lock:
+        _civitai_cache["stamp"] = stamp
+        _civitai_cache["at"] = time.time()
+        _civitai_cache["models"] = records
+        _civitai_cache["building"] = False
+
+
+def civitai_catalog() -> dict:
+    """出典URLに Civitai を持つローカルモデルと同系列の Civitai モデル一覧（裏で取得）。"""
+    try:
+        stat = CARDS_PATH.stat()
+        stamp = (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        stamp = (0, 0)
+    with _civitai_lock:
+        fresh = _civitai_cache["stamp"] == stamp and (time.time() - _civitai_cache["at"] < 1800)
+        models = list(_civitai_cache["models"])
+        building = bool(_civitai_cache["building"])
+        if not fresh and not building:
+            _civitai_cache["building"] = True
+            threading.Thread(target=_scan_civitai_catalog, args=(stamp,), daemon=True).start()
+            building = True
+    return {"models": models, "building": building}
+
+
+def civitai_search(query: str) -> dict:
+    query = query.strip()
+    if not query:
+        return {"models": []}
+    data = civitai_get("/models", [("query", query), ("limit", 20), ("types", "Checkpoint"), ("types", "LORA"), ("sort", "Most Downloaded")])
+    by_model, by_version = civitai_local_maps()
+    records = []
+    for model in data.get("items") or []:
+        if isinstance(model, dict):
+            record = _civitai_card_record(model, by_model, by_version)
+            if record:
+                records.append(record)
+    return {"models": records}
+
+
+def _strip_html(text: str) -> str:
+    import html as html_module
+
+    text = re.sub(r"(?i)<br\s*/?>", "\n", text or "")
+    text = re.sub(r"(?i)</p\s*>", "\n\n", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    return html_module.unescape(text).strip()
+
+
+def civitai_model_detail(model_id: str) -> dict | None:
+    if not model_id or not model_id.isdigit():
+        return None
+    model = civitai_get(f"/models/{model_id}")
+    kind = civitai_kind_of(str(model.get("type") or ""))
+    if not kind:
+        return None
+    by_model, by_version = civitai_local_maps()
+    stats = model.get("stats") or {}
+    creator = model.get("creator") or {}
+    raw_versions = [v for v in (model.get("modelVersions") or []) if isinstance(v, dict)]
+    versions = []
+    for index, version in enumerate(raw_versions):
+        version_id = str(version.get("id") or "")
+        local_id = by_version.get((model_id, version_id), "")
+        if not local_id and index == 0:
+            # バージョン id の対応が取れないカードは、先頭バージョンに寄せて表示する。
+            if by_model.get(model_id) and not any(key[0] == model_id for key in by_version):
+                local_id = by_model.get(model_id, "")
+        images = []
+        for image in (version.get("images") or [])[:12]:
+            if not isinstance(image, dict):
+                continue
+            meta = image.get("meta") if isinstance(image.get("meta"), dict) else {}
+            images.append({
+                "url": str(image.get("url") or ""),
+                "width": image.get("width"),
+                "height": image.get("height"),
+                "meta": {key: meta.get(key) for key in ("prompt", "negativePrompt", "seed", "sampler", "steps", "cfgScale", "Size") if meta.get(key) is not None},
+            })
+        files = []
+        for file_info in version.get("files") or []:
+            if not isinstance(file_info, dict):
+                continue
+            files.append({
+                "name": str(file_info.get("name") or ""),
+                "size_kb": file_info.get("sizeKB"),
+                "format": str((file_info.get("metadata") or {}).get("format") or ""),
+                "type": str(file_info.get("type") or ""),
+                "primary": bool(file_info.get("primary")),
+            })
+        vstats = version.get("stats") or {}
+        versions.append({
+            "id": version_id,
+            "name": str(version.get("name") or ""),
+            "base_model": str(version.get("baseModel") or ""),
+            "base": civitai_base_key(str(version.get("baseModel") or "")),
+            "published_at": str(version.get("publishedAt") or ""),
+            "trained_words": [str(word) for word in (version.get("trainedWords") or []) if str(word).strip()],
+            "downloads": vstats.get("downloadCount") if isinstance(vstats, dict) else None,
+            "favorites": vstats.get("thumbsUpCount") if isinstance(vstats, dict) else None,
+            "images": images,
+            "files": files,
+            "local_id": local_id,
+        })
+    return {
+        "id": f"civitai:{model_id}",
+        "kind": kind,
+        "name": str(model.get("name") or ""),
+        "description": _strip_html(str(model.get("description") or "")),
+        "source": "civitai",
+        "civitai_model_id": model_id,
+        "rating": stats.get("rating") if isinstance(stats, dict) else None,
+        "downloads": stats.get("downloadCount") if isinstance(stats, dict) else None,
+        "favorites": stats.get("thumbsUpCount") if isinstance(stats, dict) else None,
+        "creator_name": str(creator.get("username") or ""),
+        "creator_avatar": str(creator.get("image") or ""),
+        "versions": versions,
+        "url": f"https://civitai.com/models/{model_id}",
+    }
+
+
+def _civitai_download_worker(job_id: str, model_id: str, version_id: str) -> None:
+    def update(**fields: object) -> None:
+        with _civitai_jobs_lock:
+            job = _civitai_jobs.get(job_id)
+            if job is not None:
+                job.update(fields)
+
+    try:
+        version = civitai_get(f"/model-versions/{version_id}")
+        model_info = version.get("model") or {}
+        kind = civitai_kind_of(str(model_info.get("type") or ""))
+        if not kind:
+            raise RuntimeError("この種類のモデルはダウンロード対象にしていません。")
+        files = [f for f in (version.get("files") or []) if isinstance(f, dict) and f.get("downloadUrl")]
+        if not files:
+            raise RuntimeError("ダウンロードできるファイルが見つかりませんでした。")
+        chosen = next((f for f in files if f.get("primary")), files[0])
+        filename = Path(str(chosen.get("name") or f"civitai_{version_id}.safetensors")).name
+        if not filename:
+            raise RuntimeError("ファイル名を確認できませんでした。")
+        folders = model_folders(kind)
+        folder = folders[0] if folders else (ROOT / "models" / "loras" if kind == "loras" else COMFY_DIR / "models" / "checkpoints")
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / filename
+        if target.is_file():
+            update(state="done", local_id=filename, kind=kind, received=int(target.stat().st_size), total=int(target.stat().st_size))
+            return
+        total = int(float(chosen.get("sizeKB") or 0) * 1024)
+        update(state="downloading", total=total, kind=kind)
+        request = urllib.request.Request(str(chosen["downloadUrl"]), headers={"User-Agent": "AtelierR/1.0 (local studio)"})
+        token = civitai_token()
+        if token:
+            request.add_header("Authorization", f"Bearer {token}")
+        temporary = folder / (filename + ".part")
+        received = 0
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response, temporary.open("wb") as handle:
+                while True:
+                    chunk = response.read(1024 * 512)
+                    if not chunk:
+                        break
+                    handle.write(chunk)
+                    received += len(chunk)
+                    update(received=received)
+        except urllib.error.HTTPError as error:
+            temporary.unlink(missing_ok=True)
+            if error.code in (401, 403):
+                raise RuntimeError("Civitai の認証で弾かれました。キー（civitai_token.txt）の権限ではダウンロードできない可能性があります。") from error
+            raise RuntimeError(f"ダウンロードに失敗しました（HTTP {error.code}）。") from error
+        except urllib.error.URLError as error:
+            temporary.unlink(missing_ok=True)
+            raise RuntimeError("ダウンロードに失敗しました（接続エラー）。") from error
+        if received <= 0:
+            temporary.unlink(missing_ok=True)
+            raise RuntimeError("ファイルを取得できませんでした。")
+        os.replace(temporary, target)
+        # カード登録: 出典URLは必須。プレビューはバージョンのサンプル画像から作る（失敗しても登録は続ける）。
+        url = f"https://civitai.com/models/{model_id}?modelVersionId={version_id}"
+        preview_name = ""
+        images = [img for img in (version.get("images") or []) if isinstance(img, dict) and img.get("url")]
+        if images:
+            try:
+                img_request = urllib.request.Request(str(images[0]["url"]), headers={"User-Agent": "AtelierR/1.0 (local studio)"})
+                with urllib.request.urlopen(img_request, timeout=30) as response:
+                    preview_name = write_preview(kind, filename, response.read())
+            except Exception:
+                preview_name = ""
+        with _cards_lock:
+            cards = read_cards()
+            bucket = cards.setdefault(kind, {})
+            current = bucket.get(filename) if isinstance(bucket.get(filename), dict) else {}
+            stored = dict(current)
+            stored["preview"] = preview_name or str(current.get("preview") or "")
+            stored["url"] = url
+            bucket[filename] = stored
+            CARDS_PATH.write_text(json.dumps(cards, ensure_ascii=False, indent=2), encoding="utf-8")
+        update(state="done", local_id=filename, received=received)
+    except RuntimeError as error:
+        update(state="error", error=str(error))
+    except Exception as error:  # 予期しない失敗でもジョブは必ず終わらせる
+        update(state="error", error=f"ダウンロードに失敗しました: {error.__class__.__name__}")
+
+
+def start_civitai_download(model_id: str, version_id: str) -> dict:
+    if not model_id.isdigit() or not version_id.isdigit():
+        raise ValueError("モデルを確認してください。")
+    job_id = uuid.uuid4().hex[:12]
+    with _civitai_jobs_lock:
+        _civitai_jobs[job_id] = {"state": "starting", "received": 0, "total": 0, "error": "", "local_id": "", "kind": ""}
+    threading.Thread(target=_civitai_download_worker, args=(job_id, model_id, version_id), daemon=True).start()
+    return {"job": job_id}
+
+
+def civitai_download_status(job_id: str) -> dict | None:
+    with _civitai_jobs_lock:
+        job = _civitai_jobs.get(job_id)
+        return dict(job) if job is not None else None
 
 
 def clean_trigger_word(word: str) -> str:
@@ -3955,6 +4394,55 @@ class StudioHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if parsed.path == "/api/creator/frames":
+            if not self.from_studio_get():
+                self.send_json({"error": "この操作は Atelier R の画面からだけ受け付けます。"}, status=403)
+                return
+            self.send_json(work_frames_state())
+            return
+        if parsed.path == "/api/creator/civitai":
+            if not self.from_studio_get():
+                self.send_json({"error": "この操作は Atelier R の画面からだけ受け付けます。"}, status=403)
+                return
+            self.send_json(civitai_catalog())
+            return
+        if parsed.path == "/api/creator/civitai-model":
+            if not self.from_studio_get():
+                self.send_json({"error": "この操作は Atelier R の画面からだけ受け付けます。"}, status=403)
+                return
+            query = urllib.parse.parse_qs(parsed.query)
+            try:
+                detail = civitai_model_detail((query.get("model_id") or [""])[0])
+            except RuntimeError as error:
+                self.send_json({"error": str(error)}, status=502)
+                return
+            if detail is None:
+                self.send_json({"error": "モデルが見つかりませんでした。"}, status=404)
+                return
+            self.send_json(detail)
+            return
+        if parsed.path == "/api/creator/civitai-search":
+            if not self.from_studio_get():
+                self.send_json({"error": "この操作は Atelier R の画面からだけ受け付けます。"}, status=403)
+                return
+            query = urllib.parse.parse_qs(parsed.query)
+            try:
+                self.send_json(civitai_search((query.get("q") or [""])[0]))
+            except RuntimeError as error:
+                self.send_json({"error": str(error)}, status=502)
+                return
+            return
+        if parsed.path == "/api/creator/civitai-download":
+            if not self.from_studio_get():
+                self.send_json({"error": "この操作は Atelier R の画面からだけ受け付けます。"}, status=403)
+                return
+            query = urllib.parse.parse_qs(parsed.query)
+            job = civitai_download_status((query.get("id") or [""])[0])
+            if job is None:
+                self.send_json({"error": "ダウンロードジョブが見つかりませんでした。"}, status=404)
+                return
+            self.send_json(job)
+            return
         self.send_static(parsed.path)
 
     def request_host(self) -> str:
@@ -4100,6 +4588,31 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": "モデル一覧を確認できませんでした。"}, status=502)
                 return
             self.send_json(saved)
+            return
+        if path == "/api/creator/work-frame":
+            body = self.read_json_object()
+            if body is None:
+                return
+            try:
+                saved = set_work_frame(str(body.get("filename") or ""), str(body.get("frame") or ""))
+            except ValueError as error:
+                self.send_json({"error": str(error)}, status=400)
+                return
+            except OSError:
+                self.send_json({"error": "フレームを保存できませんでした。"}, status=500)
+                return
+            self.send_json(saved)
+            return
+        if path == "/api/creator/civitai-download":
+            body = self.read_json_object()
+            if body is None:
+                return
+            try:
+                started = start_civitai_download(str(body.get("model_id") or ""), str(body.get("version_id") or ""))
+            except ValueError as error:
+                self.send_json({"error": str(error)}, status=400)
+                return
+            self.send_json(started)
             return
         if path == "/api/lora-negative":
             body = self.read_json_object()

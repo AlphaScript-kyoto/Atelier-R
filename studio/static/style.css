@@ -2526,3 +2526,43 @@ body[data-view="lora"] #lora-home-scrim, body[data-view="lora"] #lora-home-close
 #model-author { margin-top: 10px; }
 #model-triggers { display: flex; flex-wrap: wrap; gap: 6px; }
 #model-facts { margin: 0; }
+
+/* ---- 第3弾: 作品フレーム／NSFWぼかし／Civitai（2026-12-03 追加） ---- */
+.work-thumb-wrap { display: block; position: relative; }
+.work-thumb-wrap.wf { padding: 4px; }
+.thumb-clip { display: block; position: relative; overflow: hidden; }
+.work-thumb-wrap.wf .thumb-clip { border-radius: 9px; }
+.work-thumb-wrap.wf { border-radius: 4px; }
+.nsfw-hide img { filter: blur(18px) saturate(.65); transform: scale(1.12); }
+.nsfw-label { position: absolute; top: 8px; right: 8px; padding: 3px 9px; border-radius: 999px; background: rgba(170, 40, 60, .92); color: #ffffff; font-size: 11px; font-weight: 800; z-index: 2; }
+.nsfw-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; cursor: pointer; margin: 4px 0 2px; }
+.nsfw-toggle input { width: 16px; height: 16px; accent-color: #2563eb; }
+
+@property --ang { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
+.wf-aurora { background: conic-gradient(from var(--ang), #0ea5e9, #2563eb, #7dd3fc, #14b8a6, #2563eb, #0ea5e9); animation: wf-rot 5s linear infinite; box-shadow: 0 0 16px rgba(56, 189, 248, .45); }
+.wf-goldcrest { background: conic-gradient(from var(--ang), #b8860b, #ffd76a, #8a5a00, #ffe9a8, #b8860b); animation: wf-rot 7s linear infinite; box-shadow: 0 0 16px rgba(255, 215, 106, .4); }
+.wf-shine { background: linear-gradient(160deg, #1d4ed8, #0b2a6b 40%, #38bdf8 50%, #0b2a6b 60%, #1d4ed8); background-size: 280% 280%; animation: wf-sweep 3.2s ease-in-out infinite; box-shadow: 0 0 14px rgba(37, 99, 235, .5); }
+.wf-frost { background: linear-gradient(150deg, #bae6fd, #2563eb, #e0f2fe, #1e40af, #bae6fd); background-size: 220% 220%; animation: wf-drift 6s ease-in-out infinite; box-shadow: 0 0 12px rgba(147, 197, 253, .45); }
+.wf-neon { background: linear-gradient(180deg, #38bdf8, #1e40af); animation: wf-pulse 2.4s ease-in-out infinite; }
+.wf-abyss { background: linear-gradient(160deg, #0a1e4a, #123a8f, #38bdf8, #0a1e4a); background-size: 260% 260%; animation: wf-drift 9s ease-in-out infinite; box-shadow: 0 0 10px rgba(30, 64, 175, .55); }
+@keyframes wf-rot { to { --ang: 360deg; } }
+@keyframes wf-sweep { 0% { background-position: 110% 110%; } 55% { background-position: -10% -10%; } 100% { background-position: -10% -10%; } }
+@keyframes wf-drift { 0%, 100% { background-position: 0% 0%; } 50% { background-position: 100% 100%; } }
+@keyframes wf-pulse { 0%, 100% { box-shadow: 0 0 6px rgba(56, 189, 248, .35); } 50% { box-shadow: 0 0 20px rgba(56, 189, 248, .85); } }
+
+.detail-frame { display: grid; place-items: center; max-width: 100%; max-height: 100%; border-radius: 12px; min-height: 0; min-width: 0; }
+.detail-frame.wf { padding: 5px; }
+.detail-frame.wf img { border-radius: 8px; }
+.detail-frame.nsfw-hide img { filter: blur(26px) saturate(.6); }
+.frame-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.frame-choice { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); cursor: pointer; font: inherit; }
+.frame-choice[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.frame-swatch { display: block; width: 52px; height: 38px; border-radius: 8px; padding: 3px; }
+.frame-swatch-inner { display: block; width: 100%; height: 100%; border-radius: 5px; background: #2a3040; }
+.frame-choice-name { font-size: 11px; font-weight: 700; }
+
+.model-search { display: flex; gap: 8px; margin: 2px 0 14px; }
+.model-search input { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; }
+.model-search button { padding: 9px 18px; border: 0; border-radius: 10px; background: var(--accent); color: #ffffff; font-weight: 800; cursor: pointer; font: inherit; }
+.civitai-sample { display: block; width: 100%; margin: 0 0 10px; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #14161d; cursor: pointer; break-inside: avoid; }
+.civitai-sample img { width: 100%; display: block; }
