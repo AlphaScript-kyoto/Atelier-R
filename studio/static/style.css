@@ -2564,5 +2564,5 @@ body[data-view="lora"] #lora-home-scrim, body[data-view="lora"] #lora-home-close
 .model-search { display: flex; gap: 8px; margin: 2px 0 14px; }
 .model-search input { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; }
 .model-search button { padding: 9px 18px; border: 0; border-radius: 10px; background: var(--accent); color: #ffffff; font-weight: 800; cursor: pointer; font: inherit; }
-.civitai-sample { display: block; width: 100%; margin: 0 0 10px; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #14161d; cursor: pointer; break-inside: avoid; }
+.civitai-sample { display: block; position: relative; width: 100%; margin: 0 0 10px; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #14161d; cursor: pointer; break-inside: avoid; }
 .civitai-sample img { width: 100%; display: block; }

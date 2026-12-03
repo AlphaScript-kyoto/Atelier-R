@@ -3360,6 +3360,14 @@ function setupTraining() {
   let framesPromise = null;
   let blurNsfw = (() => { try { return localStorage.getItem("atelier.blurNsfw") !== "0"; } catch (e) { return true; } })();
   const revealedWorks = new Set();
+  const revealedSamples = new Set();
+  /* 第三者の画像URLは、http/https とサイト内パスだけを src に通す。 */
+  function safeSrc(url) {
+    const text = String(url || "").trim();
+    if (!text) return "";
+    if (text.startsWith("/") && !text.startsWith("//")) return text;
+    return /^https?:\/\//i.test(text) ? text : "";
+  }
   let topWorksCache = [];
   let creatorWorksCache = [];
   const PAGE = 30;
@@ -3409,9 +3417,9 @@ function setupTraining() {
     } else {
       q("#lora-home").removeAttribute("open");
     }
-    if (name === "top") loadTop().catch(() => {});
-    if (name === "models") loadModels().catch(() => {});
-    if (name === "creator") loadCreator().catch(() => {});
+    if (name === "top") { topLoaded = false; loadTop().catch((error) => { q("#top-works-note").textContent = error.message; }); }
+    if (name === "models") loadModels().catch((error) => { q("#models-note").textContent = error.message; });
+    if (name === "creator") loadCreator().catch((error) => { q("#creator-works-note").textContent = error.message; });
     const sel = name === "top" ? "#view-top" : name === "models" ? "#view-models" : name === "creator" ? "#view-creator" : "";
     if (sel) q(sel).scrollTop = 0;
   }
@@ -3443,7 +3451,12 @@ function setupTraining() {
         framesDefs = data.frames || [];
         framesApplied = data.applied || {};
         return data;
-      }).catch(() => { framesPromise = null; return null; });
+      }).catch((error) => {
+        framesPromise = null;
+        const note = q("#work-frame-note");
+        if (note) note.textContent = `フレーム情報を読み込めませんでした（${error.message}）`;
+        return null;
+      });
     }
     return framesPromise;
   }
@@ -3492,8 +3505,12 @@ function setupTraining() {
           const data = await apiPost("/api/creator/work-frame", { filename: work.filename, frame: id });
           framesApplied = data.applied || {};
           work.frame = id;
-          q("#work-frame-wrap").className = "detail-frame " + (id ? `wf wf-${id}` : "");
+          // 枠のクラスだけを差し替える。className の全置換だと nsfw-hide（ぼかし）まで落ちてしまう。
+          const wrap = q("#work-frame-wrap");
+          [...wrap.classList].forEach((cls) => { if (cls === "wf" || cls.startsWith("wf-")) wrap.classList.remove(cls); });
+          if (id) wrap.classList.add("wf", `wf-${id}`);
           q("#work-frame-note").textContent = id ? "フレームを付けました。" : "フレームを外しました。";
+          refreshWorkGrids();
           renderFramePicker(work);
         } catch (error) {
           q("#work-frame-note").textContent = error.message;
@@ -3507,8 +3524,11 @@ function setupTraining() {
 
   /* ---- Civitai モデル詳細 ---- */
   let civitaiDetail = null;
+  let civitaiOpenSeq = 0;
   async function openCivitaiModel(item, kind) {
+    const seq = ++civitaiOpenSeq;
     currentModel = { item, kind };
+    civitaiDetail = null;
     const dialog = q("#model-detail");
     q("#model-title").textContent = item.name || item.id;
     const badge = q("#model-kind-badge");
@@ -3516,17 +3536,36 @@ function setupTraining() {
     badge.textContent = (kind === "loras" ? "LoRA" : "Checkpoint") + (baseShort ? ` | ${baseShort}` : "") + " | Civitai";
     badge.className = "kind-badge static " + (kind === "loras" ? "is-lora" : "is-ckpt");
     const sample = q("#model-sample-img");
-    if (item.preview) { sample.src = item.preview; sample.hidden = false; } else { sample.removeAttribute("src"); sample.hidden = true; }
+    const preview = safeSrc(item.preview);
+    if (preview) { sample.src = preview; sample.hidden = false; } else { sample.removeAttribute("src"); sample.hidden = true; }
+    // 前に開いたモデルの情報を残さないよう、詳細領域をまず空に戻す。
+    q("#model-stats").replaceChildren();
+    q("#model-rate").textContent = "";
+    q("#model-author").replaceChildren();
+    q("#model-desc").textContent = "";
+    q("#model-triggers").replaceChildren();
+    q("#model-facts").replaceChildren();
     q("#model-versions").replaceChildren(el("span", "hint", "読み込んでいます…"));
     q("#model-works").replaceChildren();
+    q("#model-works-note").textContent = "";
+    const mainBtn = q("#model-main-btn");
+    mainBtn.disabled = true;
+    mainBtn.textContent = "読み込んでいます…";
+    mainBtn.onclick = null;
     q("#model-note").textContent = "";
     if (!dialog.open) dialog.showModal();
     try {
       const detail = await api(`/api/creator/civitai-model?model_id=${encodeURIComponent(item.civitai_model_id)}`);
+      if (seq !== civitaiOpenSeq) return;
       civitaiDetail = detail;
       renderCivitaiDetail(detail, item);
     } catch (error) {
+      if (seq !== civitaiOpenSeq) return;
+      // 失敗時も「読み込んでいます…」を残さず、エラー状態を明示する。
+      q("#model-versions").replaceChildren(el("span", "hint", "読み込めませんでした。"));
       q("#model-note").textContent = error.message;
+      mainBtn.disabled = true;
+      mainBtn.textContent = "読み込めませんでした";
     }
   }
   function renderCivitaiDetail(detail, item) {
@@ -3540,10 +3579,11 @@ function setupTraining() {
     q("#model-rate").textContent = detail.rating ? `★ ${Number(detail.rating).toFixed(1)}` : "";
     const authorBox = q("#model-author");
     authorBox.replaceChildren();
-    if (detail.creator_avatar) {
+    const avatarSrc = safeSrc(detail.creator_avatar);
+    if (avatarSrc) {
       const av = el("img", "creator-card-avatar");
       av.alt = "";
-      av.src = detail.creator_avatar;
+      av.src = avatarSrc;
       authorBox.append(av);
     }
     authorBox.append(el("strong", "", detail.creator_name || "Civitai"), el("span", "hint", "Civitai 作者"));
@@ -3567,7 +3607,8 @@ function setupTraining() {
   function paintCivitaiVersion(detail, version) {
     const sample = q("#model-sample-img");
     const first = (version.images || [])[0];
-    if (first) { sample.src = first.url; sample.hidden = false; } else { sample.removeAttribute("src"); sample.hidden = true; }
+    const firstSrc = first ? safeSrc(first.url) : "";
+    if (firstSrc) { sample.src = firstSrc; sample.hidden = false; } else { sample.removeAttribute("src"); sample.hidden = true; }
     const triggers = q("#model-triggers");
     triggers.replaceChildren();
     (version.trained_words || []).forEach((word) => triggers.append(el("span", "mini-chip", word)));
@@ -3601,9 +3642,21 @@ function setupTraining() {
       const img = el("img");
       img.loading = "lazy";
       img.alt = "";
-      img.src = image.url;
+      img.src = safeSrc(image.url);
       cell.append(img);
+      // Civitai 側で NSFW とされたサンプルは、作品と同じくぼかす（1回目のクリックで表示）。
+      if (image.nsfw && blurNsfw && !revealedSamples.has(image.url)) {
+        cell.classList.add("nsfw-hide");
+        cell.append(el("span", "nsfw-label", "NSFW"));
+      }
       cell.addEventListener("click", () => {
+        if (cell.classList.contains("nsfw-hide")) {
+          cell.classList.remove("nsfw-hide");
+          const label = cell.querySelector(".nsfw-label");
+          if (label) label.remove();
+          revealedSamples.add(image.url);
+          return;
+        }
         const meta = image.meta || {};
         const parts = [];
         if (meta.prompt) parts.push(`プロンプト: ${meta.prompt}`);
@@ -3632,12 +3685,17 @@ function setupTraining() {
   async function startCivitaiDownload(detail, version) {
     const btn = q("#model-main-btn");
     const note = q("#model-note");
+    const dialog = q("#model-detail");
     btn.disabled = true;
     btn.textContent = "DL中…";
     note.textContent = "Civitai からダウンロードしています。大きなファイルでは少し時間がかかります。";
     try {
       const started = await apiPost("/api/creator/civitai-download", { model_id: detail.civitai_model_id, version_id: version.id });
-      for (;;) {
+      // 確認は最大で約6分まで。ダイアログを閉じたら追跡をやめる（DL自体は裏で続く）。
+      const maxTries = 240;
+      for (let tries = 0; ; tries++) {
+        if (!dialog.open) return;
+        if (tries >= maxTries) throw new Error("ダウンロードの確認がタイムアウトしました。モデル一覧を開き直して、入っているか確認してください。");
         await new Promise((resolve) => setTimeout(resolve, 1500));
         const job = await api(`/api/creator/civitai-download?id=${encodeURIComponent(started.job)}`);
         if (job.state === "starting" || job.state === "downloading") {
@@ -3756,6 +3814,9 @@ function setupTraining() {
     if (wrap.classList.contains("nsfw-hide")) {
       wrap.classList.remove("nsfw-hide");
       if (currentWork) revealedWorks.add(currentWork.filename);
+      // 表示したあとは、ぼかし中である旨の文言も一緒に消す。
+      const note = q("#work-note");
+      note.textContent = note.textContent.replaceAll("NSFWのためぼかしています。画像をクリックすると表示します。", "").trim();
     }
   });
   q("#work-scrim").addEventListener("click", () => q("#work-detail").close());
@@ -3821,11 +3882,12 @@ function setupTraining() {
     card._kind = kind;
     card.dataset.modelId = item.id || "";
     const thumb = el("div", "model-thumb");
-    if (item.preview) {
+    const cardPreview = safeSrc(item.preview);
+    if (cardPreview) {
       const img = el("img");
       img.loading = "lazy";
       img.alt = "";
-      img.src = item.preview;
+      img.src = cardPreview;
       thumb.append(img);
     } else {
       thumb.append(el("span", "tile-fallback", (item.name || "?").slice(0, 2)));
@@ -3846,10 +3908,11 @@ function setupTraining() {
     let author = modelAuthor(item, kind);
     if (item.source === "civitai" && item.creator_name) author = { name: item.creator_name, avatar: item.creator_avatar || "" };
     const authorRow = el("span", "model-author");
-    if (author.avatar) {
+    const authorAvatar = safeSrc(author.avatar);
+    if (authorAvatar) {
       const av = el("img", "model-author-avatar");
       av.alt = "";
-      av.src = author.avatar;
+      av.src = authorAvatar;
       authorRow.append(av);
     }
     authorRow.append(el("span", "", author.name));
@@ -3877,7 +3940,8 @@ function setupTraining() {
     /* 主ボタン: DL済み（ローカル）→「創作」、未DL（Civitai由来）→「DLする」。DL完了後は「創作」に切り替わる設計。 */
     if (item.downloaded === false) {
       btn.textContent = "DLする";
-      btn.onclick = () => { q("#model-note").textContent = "Civitai からのダウンロードは第3弾で有効になります。"; };
+      // DL は Civitai 詳細側の開始関数が担うので、詳細を開き直してそちらへ誘導する。
+      btn.onclick = () => openCivitaiModel(item, kind);
       return;
     }
     btn.textContent = "創作";
@@ -3909,7 +3973,8 @@ function setupTraining() {
     badge.textContent = (kind === "loras" ? "LoRA" : "Checkpoint") + (baseShort ? ` | ${baseShort}` : "");
     badge.className = "kind-badge static " + (kind === "loras" ? "is-lora" : "is-ckpt");
     const sample = q("#model-sample-img");
-    if (item.preview) { sample.src = item.preview; sample.hidden = false; } else { sample.removeAttribute("src"); sample.hidden = true; }
+    const localPreview = safeSrc(item.preview);
+    if (localPreview) { sample.src = localPreview; sample.hidden = false; } else { sample.removeAttribute("src"); sample.hidden = true; }
     const versions = q("#model-versions");
     versions.replaceChildren();
     const pill = el("button", "chip", item.source === "civitai" ? "Civitai" : "ローカル");
@@ -3927,10 +3992,11 @@ function setupTraining() {
     const author = modelAuthor(item, kind);
     const authorBox = q("#model-author");
     authorBox.replaceChildren();
-    if (author.avatar) {
+    const localAvatar = safeSrc(author.avatar);
+    if (localAvatar) {
       const av = el("img", "creator-card-avatar");
       av.alt = "";
-      av.src = author.avatar;
+      av.src = localAvatar;
       authorBox.append(av);
     }
     authorBox.append(el("strong", "", author.name), el("span", "hint", author.handle), el("span", "creator-card-bio", author.bio));
@@ -4022,6 +4088,7 @@ function setupTraining() {
     });
     try {
       const data = await loadModelsData();
+      if (data.civitaiBuilding) modelsPromise = null;
       const row = q("#top-models");
       row.replaceChildren();
       [...(data.checkpoints || []).slice(0, 6).map((item) => modelCard(item, "checkpoints")),
@@ -4055,10 +4122,11 @@ function setupTraining() {
   }
 
   /* ---- モデルビュー ---- */
-  let modelsLoaded = false;
   let modelsFilter = "all";
   async function loadModels() {
     const data = await loadModelsData();
+    // Civitai 側の取得が裏で進んでいる間は、次に開いたとき取り直せるようキャッシュを手放す。
+    if (data.civitaiBuilding) modelsPromise = null;
     const grid = q("#models-grid");
     grid.replaceChildren();
     const show = (items, kind) => items.forEach((item) => grid.append(modelCard(item, kind)));
@@ -4070,13 +4138,12 @@ function setupTraining() {
       ? "ComfyUI の準備ができていないため、一覧が空のことがあります。"
       : (data.civitaiBuilding && !((data.civitai || {}).loras || []).length && !((data.civitai || {}).checkpoints || []).length
         ? "Civitai のモデル情報を取得しています。少し待ってから開き直してください。" : "");
-    modelsLoaded = true;
   }
   document.querySelectorAll("#models-filter .chip").forEach((button) => {
     button.addEventListener("click", () => {
       modelsFilter = button.dataset.filter;
       document.querySelectorAll("#models-filter .chip").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
-      loadModels().catch(() => {});
+      loadModels().catch((error) => { q("#models-note").textContent = error.message; });
     });
   });
 
@@ -4212,5 +4279,5 @@ function setupTraining() {
 
   const initial = location.hash.replace("#", "");
   setView(VIEWS.includes(initial) ? initial : "top");
-  loadModelsData().catch(() => {});
+  loadModelsData().catch((error) => { q("#models-note").textContent = error.message; });
 })();

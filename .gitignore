@@ -12,10 +12,12 @@ __pycache__/
 
 # 画面で付けたサムネイルと、詳細ボタンのURL。この PC にだけ置く
 studio/model_cards.json
+studio/work_frames.json
 studio/static/previews/
 
-# Muse 用の合言葉。この PC にだけ置く
+# Muse 用の合言葉と、Civitai 用のキー。この PC にだけ置く
 agent_token.txt
+civitai_token.txt
 
 # 学習用の画像と、タグ付けモデル。この PC にだけ置く
 datasets/

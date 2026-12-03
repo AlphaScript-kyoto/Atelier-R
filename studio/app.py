@@ -671,22 +671,26 @@ def _output_stamp() -> tuple[int, int]:
 
 
 def _scan_lora_uses(stamp: tuple[int, int]) -> None:
-    counts: dict[str, int] = {}
-    if OUTPUT_DIR.is_dir():
-        for path in OUTPUT_DIR.glob("studio_*.png"):
-            if path.name.startswith("studio_expand_"):
-                continue
-            for name in lora_names_in_png(path):
-                counts[name] = counts.get(name, 0) + 1
-    payload = {"count": stamp[0], "newest": stamp[1], "counts": counts}
     try:
-        _LORA_COUNT_PATH.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    except OSError:
-        pass
-    with _lora_count_lock:
-        _lora_count_cache["stamp"] = stamp
-        _lora_count_cache["counts"] = counts
-        _lora_count_cache["scanning"] = False
+        counts: dict[str, int] = {}
+        if OUTPUT_DIR.is_dir():
+            for path in OUTPUT_DIR.glob("studio_*.png"):
+                if path.name.startswith("studio_expand_"):
+                    continue
+                for name in lora_names_in_png(path):
+                    counts[name] = counts.get(name, 0) + 1
+        payload = {"count": stamp[0], "newest": stamp[1], "counts": counts}
+        try:
+            write_json_atomic(_LORA_COUNT_PATH, payload)
+        except OSError:
+            pass
+        with _lora_count_lock:
+            _lora_count_cache["stamp"] = stamp
+            _lora_count_cache["counts"] = counts
+    finally:
+        # 途中で例外が出ても、走査中フラグは必ず下ろす（下ろし忘れると二度と再走査されない）。
+        with _lora_count_lock:
+            _lora_count_cache["scanning"] = False
 
 
 def lora_use_counts() -> dict[str, int]:
@@ -875,37 +879,41 @@ def work_params(graph: dict | None) -> dict:
 
 
 def _scan_works_index(stamp: tuple[int, int]) -> None:
-    entries: list[dict] = []
-    if OUTPUT_DIR.is_dir():
-        files = [
-            path
-            for path in OUTPUT_DIR.glob("studio_*.png")
-            if not path.name.startswith("studio_expand_")
-        ]
-        files.sort(key=lambda path: path.stat().st_mtime, reverse=True)
-        for path in files:
-            try:
-                stat = path.stat()
-            except OSError:
-                continue
-            params = work_params(png_prompt_graph(path))
-            size = png_size(path)
-            entries.append({
-                "filename": path.name,
-                "created": int(stat.st_mtime),
-                "width": size[0] if size else params["latent_width"],
-                "height": size[1] if size else params["latent_height"],
-                "prompt": params["prompt"],
-                "checkpoint": params["checkpoint"],
-                "seed": params["seed"],
-                "steps": params["steps"],
-                "loras": [item["id"] for item in params["loras"]],
-                "nsfw": work_is_nsfw(params["prompt"]),
-            })
-    with _works_index_lock:
-        _works_index["stamp"] = stamp
-        _works_index["entries"] = entries
-        _works_index["building"] = False
+    try:
+        entries: list[dict] = []
+        if OUTPUT_DIR.is_dir():
+            files = [
+                path
+                for path in OUTPUT_DIR.glob("studio_*.png")
+                if not path.name.startswith("studio_expand_")
+            ]
+            files.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+            for path in files:
+                try:
+                    stat = path.stat()
+                except OSError:
+                    continue
+                params = work_params(png_prompt_graph(path))
+                size = png_size(path)
+                entries.append({
+                    "filename": path.name,
+                    "created": int(stat.st_mtime),
+                    "width": size[0] if size else params["latent_width"],
+                    "height": size[1] if size else params["latent_height"],
+                    "prompt": params["prompt"],
+                    "checkpoint": params["checkpoint"],
+                    "seed": params["seed"],
+                    "steps": params["steps"],
+                    "loras": [item["id"] for item in params["loras"]],
+                    "nsfw": work_is_nsfw(params["prompt"]),
+                })
+        with _works_index_lock:
+            _works_index["stamp"] = stamp
+            _works_index["entries"] = entries
+    finally:
+        # 途中で例外が出ても、作成中フラグは必ず下ろす（下ろし忘れると二度と再走査されない）。
+        with _works_index_lock:
+            _works_index["building"] = False
 
 
 def works_index() -> tuple[list[dict], bool]:
@@ -1094,7 +1102,10 @@ _NSFW_PATTERN = re.compile(r"\b(" + "|".join(re.escape(word) for word in NSFW_KE
 def work_is_nsfw(prompt: str) -> bool:
     if not prompt:
         return False
-    return bool(_NSFW_PATTERN.search(prompt.lower()))
+    # Danbooru 系タグは spread_legs のようにアンダースコア区切りで書かれる。
+    # 区切り文字を空白へ寄せてから判定し、タグ形式でも拾えるようにする。
+    normalized = re.sub(r"[_-]+", " ", prompt.lower())
+    return bool(_NSFW_PATTERN.search(normalized))
 
 
 # 作品フレーム（装飾）: 定義はコード側（CSSクラスと対応）、適用状態だけを保存する。
@@ -1109,6 +1120,13 @@ WORK_FRAMES = [
 WORK_FRAME_IDS = {item["id"] for item in WORK_FRAMES}
 FRAMES_PATH = Path(__file__).resolve().parent / "work_frames.json"
 _frames_lock = threading.Lock()
+
+
+def write_json_atomic(path: Path, payload: object) -> None:
+    """JSON を temp ファイル経由で書き換える（途中で落ちても元のファイルを壊さない）。"""
+    temporary = path.with_name(path.name + ".saving")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
 
 
 def read_work_frames() -> dict:
@@ -1139,7 +1157,7 @@ def set_work_frame(filename: str, frame_id: str) -> dict:
             state["applied"][filename] = frame_id
         else:
             state["applied"].pop(filename, None)
-        FRAMES_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_json_atomic(FRAMES_PATH, state)
     return work_frames_state()
 
 
@@ -1179,21 +1197,29 @@ def civitai_get(path: str, params: dict | list | None = None, timeout: int = 25)
     return data
 
 
-def civitai_base_key(base_model: str) -> str:
-    text = (base_model or "").lower()
-    if "flux.2" in text or "klein" in text:
+def _base_key_of(text: str) -> str:
+    """ベースモデルの表記ゆれを吸収して内部キーへ寄せる。分からなければ "" を返す。
+
+    Civitai の baseModel 表示と、safetensors メタデータの表記の両方を受ける単一の実装。
+    """
+    text = (text or "").lower()
+    if "flux.2" in text or "flux-2" in text or "flux_2" in text or "flux2" in text or "klein" in text:
         return "flux2"
     if "flux" in text:
         return "flux"
-    if "sdxl" in text or "illustrious" in text or "noobai" in text or "pony" in text:
+    if "sdxl" in text or "stable-diffusion-xl" in text or "illustrious" in text or "noobai" in text or "pony" in text:
         return "sdxl"
-    if "sd 3" in text or "sd3" in text:
+    if "sd 3" in text or "sd3" in text or "stable-diffusion-v3" in text:
         return "sd3"
-    if "sd 2" in text or "sd2" in text:
+    if "sd 2" in text or "sd2" in text or "sd_v2" in text or "stable-diffusion-v2" in text:
         return "sd2"
-    if "sd 1.5" in text or "sd1.5" in text:
+    if "sd 1.5" in text or "sd1.5" in text or "sd_v1" in text or "stable-diffusion-v1" in text:
         return "sd15"
-    return "unknown"
+    return ""
+
+
+def civitai_base_key(base_model: str) -> str:
+    return _base_key_of(base_model) or "unknown"
 
 
 def civitai_kind_of(model_type: str) -> str:
@@ -1278,25 +1304,29 @@ def _civitai_card_record(model: dict, by_model: dict, by_version: dict) -> dict 
 
 
 def _scan_civitai_catalog(stamp: tuple) -> None:
-    by_model, by_version = civitai_local_maps()
-    records: list[dict] = []
-    seen: set[str] = set()
-    for model_id in sorted(by_model, key=lambda value: int(value) if value.isdigit() else 0):
-        if model_id in seen:
-            continue
-        seen.add(model_id)
-        try:
-            model = civitai_get(f"/models/{model_id}")
-        except RuntimeError:
-            continue
-        record = _civitai_card_record(model, by_model, by_version)
-        if record:
-            records.append(record)
-    with _civitai_lock:
-        _civitai_cache["stamp"] = stamp
-        _civitai_cache["at"] = time.time()
-        _civitai_cache["models"] = records
-        _civitai_cache["building"] = False
+    try:
+        by_model, by_version = civitai_local_maps()
+        records: list[dict] = []
+        seen: set[str] = set()
+        for model_id in sorted(by_model, key=lambda value: int(value) if value.isdigit() else 0):
+            if model_id in seen:
+                continue
+            seen.add(model_id)
+            try:
+                model = civitai_get(f"/models/{model_id}")
+            except RuntimeError:
+                continue
+            record = _civitai_card_record(model, by_model, by_version)
+            if record:
+                records.append(record)
+        with _civitai_lock:
+            _civitai_cache["stamp"] = stamp
+            _civitai_cache["at"] = time.time()
+            _civitai_cache["models"] = records
+    finally:
+        # 途中で例外が出ても、作成中フラグは必ず下ろす（下ろし忘れると二度と再取得されない）。
+        with _civitai_lock:
+            _civitai_cache["building"] = False
 
 
 def civitai_catalog() -> dict:
@@ -1318,7 +1348,7 @@ def civitai_catalog() -> dict:
 
 
 def civitai_search(query: str) -> dict:
-    query = query.strip()
+    query = query.strip()[:200]
     if not query:
         return {"models": []}
     data = civitai_get("/models", [("query", query), ("limit", 20), ("types", "Checkpoint"), ("types", "LORA"), ("sort", "Most Downloaded")])
@@ -1339,6 +1369,19 @@ def _strip_html(text: str) -> str:
     text = re.sub(r"(?i)</p\s*>", "\n\n", text)
     text = re.sub(r"<[^>]+>", "", text)
     return html_module.unescape(text).strip()
+
+
+def _civitai_image_nsfw(image: dict) -> bool:
+    """Civitai 側が付けた NSFW 情報（nsfwLevel / nsfw）を、ぼかし判定に使える形へ寄せる。"""
+    level = image.get("nsfwLevel")
+    if isinstance(level, int):
+        return level > 1
+    flag = image.get("nsfw")
+    if isinstance(flag, bool):
+        return flag
+    if isinstance(flag, str):
+        return flag.strip().lower() not in ("", "none", "false")
+    return False
 
 
 def civitai_model_detail(model_id: str) -> dict | None:
@@ -1365,11 +1408,19 @@ def civitai_model_detail(model_id: str) -> dict | None:
             if not isinstance(image, dict):
                 continue
             meta = image.get("meta") if isinstance(image.get("meta"), dict) else {}
+            # 巨大な meta で応答や画面が膨らまないよう、各項目は長さを切って渡す。
+            clamped_meta = {}
+            for key in ("prompt", "negativePrompt", "seed", "sampler", "steps", "cfgScale", "Size"):
+                value = meta.get(key)
+                if value is None:
+                    continue
+                clamped_meta[key] = value[:2000] if isinstance(value, str) else value
             images.append({
                 "url": str(image.get("url") or ""),
                 "width": image.get("width"),
                 "height": image.get("height"),
-                "meta": {key: meta.get(key) for key in ("prompt", "negativePrompt", "seed", "sampler", "steps", "cfgScale", "Size") if meta.get(key) is not None},
+                "nsfw": _civitai_image_nsfw(image),
+                "meta": clamped_meta,
             })
         files = []
         for file_info in version.get("files") or []:
@@ -1413,6 +1464,54 @@ def civitai_model_detail(model_id: str) -> dict | None:
     }
 
 
+# DL の宛先は Civitai 公式ドメインだけに限る。リダイレクトで公式ドメインの外へ出るときは
+# キー（Authorization）を外してから進む（CDN 側の署名付きURLにキーは要らない）。
+def _civitai_host(url: str) -> str:
+    try:
+        return (urllib.parse.urlparse(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _is_civitai_host(url: str) -> bool:
+    host = _civitai_host(url)
+    return host == "civitai.com" or host.endswith(".civitai.com")
+
+
+class _CivitaiRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        request = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if request is not None and not _is_civitai_host(newurl):
+            request.remove_header("Authorization")
+        return request
+
+
+# 同じファイルの DL が同時に走ると .part が競合するため、ファイル名単位で1本に絞る。
+_civitai_dl_targets: set[str] = set()
+_civitai_dl_targets_lock = threading.Lock()
+# 宣言サイズが無いときの受信上限（これを超える流れは異常として止める）。
+_CIVITAI_DL_HARD_CAP = 12 * 1024 * 1024 * 1024
+
+
+def _prune_civitai_jobs() -> None:
+    """終わった DL ジョブを溜め続けない（10分経過で削除し、全体にも上限を設ける）。"""
+    now = time.time()
+    with _civitai_jobs_lock:
+        stale = [
+            job_id
+            for job_id, job in _civitai_jobs.items()
+            if job.get("state") in ("done", "error") and now - float(job.get("created") or now) > 600
+        ]
+        for job_id in stale:
+            _civitai_jobs.pop(job_id, None)
+        finished = sorted(
+            (job_id for job_id, job in _civitai_jobs.items() if job.get("state") in ("done", "error")),
+            key=lambda job_id: float(_civitai_jobs[job_id].get("created") or 0),
+        )
+        while len(_civitai_jobs) > 50 and finished:
+            _civitai_jobs.pop(finished.pop(0), None)
+
+
 def _civitai_download_worker(job_id: str, model_id: str, version_id: str) -> None:
     def update(**fields: object) -> None:
         with _civitai_jobs_lock:
@@ -1420,9 +1519,14 @@ def _civitai_download_worker(job_id: str, model_id: str, version_id: str) -> Non
             if job is not None:
                 job.update(fields)
 
+    claimed: str | None = None
     try:
         version = civitai_get(f"/model-versions/{version_id}")
         model_info = version.get("model") or {}
+        # バージョンが、指定されたモデルに属するものか照合する（取り違え防止）。
+        owner_id = str(model_info.get("id") or "")
+        if owner_id and owner_id != str(model_id):
+            raise RuntimeError("モデルの情報が一致しませんでした。")
         kind = civitai_kind_of(str(model_info.get("type") or ""))
         if not kind:
             raise RuntimeError("この種類のモデルはダウンロード対象にしていません。")
@@ -1433,6 +1537,9 @@ def _civitai_download_worker(job_id: str, model_id: str, version_id: str) -> Non
         filename = Path(str(chosen.get("name") or f"civitai_{version_id}.safetensors")).name
         if not filename:
             raise RuntimeError("ファイル名を確認できませんでした。")
+        download_url = str(chosen["downloadUrl"])
+        if not _is_civitai_host(download_url):
+            raise RuntimeError("ダウンロード先が Civitai の公式ドメインではありませんでした。")
         folders = model_folders(kind)
         folder = folders[0] if folders else (ROOT / "models" / "loras" if kind == "loras" else COMFY_DIR / "models" / "checkpoints")
         folder.mkdir(parents=True, exist_ok=True)
@@ -1440,33 +1547,46 @@ def _civitai_download_worker(job_id: str, model_id: str, version_id: str) -> Non
         if target.is_file():
             update(state="done", local_id=filename, kind=kind, received=int(target.stat().st_size), total=int(target.stat().st_size))
             return
+        with _civitai_dl_targets_lock:
+            if filename in _civitai_dl_targets:
+                raise RuntimeError("同じファイルのダウンロードが進行中です。終わってから、もう一度押してください。")
+            _civitai_dl_targets.add(filename)
+            claimed = filename
         total = int(float(chosen.get("sizeKB") or 0) * 1024)
+        # 宣言サイズの2割増し（宣言が無いときは固定の上限）を超えたら、異常な流れとして止める。
+        cap = int(total * 1.2) if total > 0 else _CIVITAI_DL_HARD_CAP
         update(state="downloading", total=total, kind=kind)
-        request = urllib.request.Request(str(chosen["downloadUrl"]), headers={"User-Agent": "AtelierR/1.0 (local studio)"})
+        request = urllib.request.Request(download_url, headers={"User-Agent": "AtelierR/1.0 (local studio)"})
         token = civitai_token()
         if token:
             request.add_header("Authorization", f"Bearer {token}")
         temporary = folder / (filename + ".part")
         received = 0
+        downloaded = False
         try:
-            with urllib.request.urlopen(request, timeout=120) as response, temporary.open("wb") as handle:
+            opener = urllib.request.build_opener(_CivitaiRedirectHandler())
+            with opener.open(request, timeout=120) as response, temporary.open("wb") as handle:
                 while True:
                     chunk = response.read(1024 * 512)
                     if not chunk:
                         break
-                    handle.write(chunk)
                     received += len(chunk)
+                    if received > cap:
+                        raise RuntimeError("ファイルが想定より大きいため、ダウンロードを中断しました。")
+                    handle.write(chunk)
                     update(received=received)
+            downloaded = True
         except urllib.error.HTTPError as error:
-            temporary.unlink(missing_ok=True)
             if error.code in (401, 403):
                 raise RuntimeError("Civitai の認証で弾かれました。キー（civitai_token.txt）の権限ではダウンロードできない可能性があります。") from error
             raise RuntimeError(f"ダウンロードに失敗しました（HTTP {error.code}）。") from error
         except urllib.error.URLError as error:
-            temporary.unlink(missing_ok=True)
             raise RuntimeError("ダウンロードに失敗しました（接続エラー）。") from error
+        finally:
+            # 成功・失敗・例外のどの経路でも、未完成の .part は残さない。
+            if not downloaded:
+                temporary.unlink(missing_ok=True)
         if received <= 0:
-            temporary.unlink(missing_ok=True)
             raise RuntimeError("ファイルを取得できませんでした。")
         os.replace(temporary, target)
         # カード登録: 出典URLは必須。プレビューはバージョンのサンプル画像から作る（失敗しても登録は続ける）。
@@ -1475,9 +1595,11 @@ def _civitai_download_worker(job_id: str, model_id: str, version_id: str) -> Non
         images = [img for img in (version.get("images") or []) if isinstance(img, dict) and img.get("url")]
         if images:
             try:
-                img_request = urllib.request.Request(str(images[0]["url"]), headers={"User-Agent": "AtelierR/1.0 (local studio)"})
-                with urllib.request.urlopen(img_request, timeout=30) as response:
-                    preview_name = write_preview(kind, filename, response.read())
+                preview_url = str(images[0]["url"])
+                if _is_civitai_host(preview_url):
+                    img_request = urllib.request.Request(preview_url, headers={"User-Agent": "AtelierR/1.0 (local studio)"})
+                    with urllib.request.urlopen(img_request, timeout=30) as response:
+                        preview_name = write_preview(kind, filename, response.read())
             except Exception:
                 preview_name = ""
         with _cards_lock:
@@ -1488,25 +1610,31 @@ def _civitai_download_worker(job_id: str, model_id: str, version_id: str) -> Non
             stored["preview"] = preview_name or str(current.get("preview") or "")
             stored["url"] = url
             bucket[filename] = stored
-            CARDS_PATH.write_text(json.dumps(cards, ensure_ascii=False, indent=2), encoding="utf-8")
+            write_json_atomic(CARDS_PATH, cards)
         update(state="done", local_id=filename, received=received)
     except RuntimeError as error:
         update(state="error", error=str(error))
     except Exception as error:  # 予期しない失敗でもジョブは必ず終わらせる
         update(state="error", error=f"ダウンロードに失敗しました: {error.__class__.__name__}")
+    finally:
+        if claimed is not None:
+            with _civitai_dl_targets_lock:
+                _civitai_dl_targets.discard(claimed)
 
 
 def start_civitai_download(model_id: str, version_id: str) -> dict:
     if not model_id.isdigit() or not version_id.isdigit():
         raise ValueError("モデルを確認してください。")
+    _prune_civitai_jobs()
     job_id = uuid.uuid4().hex[:12]
     with _civitai_jobs_lock:
-        _civitai_jobs[job_id] = {"state": "starting", "received": 0, "total": 0, "error": "", "local_id": "", "kind": ""}
+        _civitai_jobs[job_id] = {"state": "starting", "received": 0, "total": 0, "error": "", "local_id": "", "kind": "", "created": time.time()}
     threading.Thread(target=_civitai_download_worker, args=(job_id, model_id, version_id), daemon=True).start()
     return {"job": job_id}
 
 
 def civitai_download_status(job_id: str) -> dict | None:
+    _prune_civitai_jobs()
     with _civitai_jobs_lock:
         job = _civitai_jobs.get(job_id)
         return dict(job) if job is not None else None
@@ -1748,7 +1876,7 @@ def delete_atelier_lora(name: str) -> dict:
             bucket = cards.setdefault("loras", {})
             current = bucket.pop(path.name, None) if isinstance(bucket, dict) else None
             cards["loras"] = bucket if isinstance(bucket, dict) else {}
-            CARDS_PATH.write_text(json.dumps(cards, ensure_ascii=False, indent=2), encoding="utf-8")
+            write_json_atomic(CARDS_PATH, cards)
         if isinstance(current, dict):
             preview_name = Path(str(current.get("preview") or "")).name
             preview = (PREVIEW_DIR / preview_name).resolve()
@@ -2165,7 +2293,7 @@ def save_model_card(kind: str, model_id: str, url: str, image: bytes | None) -> 
         stored["preview"] = preview_name
         stored["url"] = url
         bucket[model_id] = stored
-        CARDS_PATH.write_text(json.dumps(cards, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_json_atomic(CARDS_PATH, cards)
     fallback = LORA_CATALOG.get(model_id, {}).get("preview", "") if kind == "loras" else ""
     shown = card_fields({"checkpoints": {}, "loras": {}, kind: {model_id: bucket[model_id]}}, kind, model_id, fallback)
     return {"ok": True, "preview": shown["preview"], "url": shown["url"]}
@@ -2262,20 +2390,8 @@ def read_safetensors_header(path: Path) -> dict | None:
 
 
 def base_from_text(text: str) -> str:
-    text = text.lower()
-    if "flux2" in text or "flux-2" in text or "flux.2" in text or "flux_2" in text:
-        return "flux2"
-    if "flux" in text:
-        return "flux"
-    if "sdxl" in text or "stable-diffusion-xl" in text:
-        return "sdxl"
-    if "sd3" in text or "stable-diffusion-v3" in text:
-        return "sd3"
-    if text.startswith("sd_v2") or "stable-diffusion-v2" in text:
-        return "sd2"
-    if text.startswith("sd_v1") or "stable-diffusion-v1" in text:
-        return "sd15"
-    return ""
+    # 判定の実体は _base_key_of に一本化（Civitai 側の civitai_base_key と同じ語彙で判定する）。
+    return _base_key_of(text)
 
 
 def cross_attention_base(header: dict) -> str:
@@ -3386,6 +3502,18 @@ def face_refine_spec(spec: dict, source: str, width: int, height: int) -> dict:
     return refined
 
 
+def interrupt_comfy_prompt(prompt_id: str) -> None:
+    """待ちが外れた Comfy 側の prompt を止める（キュー削除＋実行中なら interrupt）。失敗しても呼び出し側は続行する。"""
+    try:
+        comfy_json("POST", "/queue", {"delete": [prompt_id]}, timeout=10)
+    except RuntimeError:
+        pass
+    try:
+        comfy_json("POST", "/interrupt", {"prompt_id": prompt_id}, timeout=10)
+    except RuntimeError:
+        pass
+
+
 def wait_comfy_history(prompt_id: str, timeout: float = 300.0) -> dict | None:
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -3449,6 +3577,8 @@ def refine_image_faces(path: Path, spec: dict) -> bool:
             return False
         item = wait_comfy_history(refine_prompt_id)
         if item is None:
+            # 待ちがタイムアウト／エラーのときは、Comfy 側に残った prompt も止める。
+            interrupt_comfy_prompt(refine_prompt_id)
             return False
         for node in (item.get("outputs") or {}).values():
             for image_info in node.get("images") or []:
@@ -3804,6 +3934,9 @@ def finish_job(prompt_id: str) -> None:
             job["finished"] = True
         _progress_state.pop(prompt_id, None)
         _stage.pop(prompt_id, None)
+    # 後処理の控えも一緒に片づける（エラー／取消の経路でも残さない）。
+    with _refine_lock:
+        _refine_jobs.pop(prompt_id, None)
 
 
 def reconcile_studio_jobs() -> None:
@@ -4087,6 +4220,19 @@ def delete_output_images(items: object) -> dict:
             failed.append({**record, "error": "ファイルを消せませんでした。開いているときは閉じてから、もう一度押してください。"})
             continue
         deleted.append(record)
+    if deleted:
+        # 消えた作品のフレーム適用も一緒に片づける（work_frames.json にキーが残り続けないように）。
+        # フレームのキーは直下の作品名だけなので、サブフォルダ側の削除では触らない。
+        with _frames_lock:
+            state = read_work_frames()
+            changed = False
+            for record in deleted:
+                if record["subfolder"]:
+                    continue
+                if state["applied"].pop(record["filename"], None) is not None:
+                    changed = True
+            if changed:
+                write_json_atomic(FRAMES_PATH, state)
     if not deleted and not missing and failed:
         raise ValueError(str(failed[0].get("error") or "絵を消せませんでした。"))
     return {"deleted": deleted, "missing": missing, "failed": failed}
@@ -4104,6 +4250,8 @@ def trim_jobs() -> None:
         _jobs.pop(key, None)
         _progress_state.pop(key, None)
         _stage.pop(key, None)
+        with _refine_lock:
+            _refine_jobs.pop(key, None)
 
 
 def running_status(prompt_id: str, known: dict) -> dict:
@@ -4994,18 +5142,31 @@ class StudioHandler(BaseHTTPRequestHandler):
         spec["checkpoint"] = str(checkpoint)
         self.send_json(train_api.start_training(spec))
 
-    def send_video(self, query: dict) -> None:
+    def view_params(self, query: dict) -> str | None:
+        """ComfyUI /view への転送パラメータを検証して組み立てる。不正なら None。
+
+        filename は名前だけ、subfolder は「..」や絶対パスを含まない相対パスだけ、
+        type は ComfyUI の決まった区分だけを通す（output_image_path と同じ水準）。
+        """
         filename = (query.get("filename") or [""])[0]
-        if not filename or Path(filename).name != filename:
+        if not filename or Path(filename).name != filename or filename.startswith("."):
+            return None
+        subfolder = (query.get("subfolder") or [""])[0].replace("\\", "/").strip("/")
+        parts = [part for part in subfolder.split("/") if part] if subfolder else []
+        if any(part in {".", ".."} for part in parts):
+            return None
+        view_type = (query.get("type") or ["output"])[0]
+        if view_type not in {"output", "temp", "input"}:
+            return None
+        return urllib.parse.urlencode(
+            {"filename": filename, "subfolder": "/".join(parts), "type": view_type}
+        )
+
+    def send_video(self, query: dict) -> None:
+        params = self.view_params(query)
+        if params is None:
             self.send_error(400)
             return
-        params = urllib.parse.urlencode(
-            {
-                "filename": filename,
-                "subfolder": (query.get("subfolder") or [""])[0],
-                "type": (query.get("type") or ["output"])[0],
-            }
-        )
         try:
             with urllib.request.urlopen(f"{COMFY_URL}/view?{params}", timeout=30) as response:
                 data = response.read()
@@ -5030,17 +5191,10 @@ class StudioHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def send_image(self, query: dict) -> None:
-        filename = (query.get("filename") or [""])[0]
-        if not filename or Path(filename).name != filename:
+        params = self.view_params(query)
+        if params is None:
             self.send_error(400)
             return
-        params = urllib.parse.urlencode(
-            {
-                "filename": filename,
-                "subfolder": (query.get("subfolder") or [""])[0],
-                "type": (query.get("type") or ["output"])[0],
-            }
-        )
         try:
             with urllib.request.urlopen(f"{COMFY_URL}/view?{params}", timeout=30) as response:
                 data = response.read()
