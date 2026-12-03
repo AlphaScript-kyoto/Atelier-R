@@ -197,6 +197,9 @@ def _civitai_card_record(model: dict, by_model: dict, by_version: dict, known_by
     downloaded = _file_backed(kind, local_name, known_by_kind) if known_by_kind is not None else bool(local_name)
     images = [img for img in (chosen.get("images") or []) if isinstance(img, dict)]
     preview = _first_image_url(images)
+    # ぼかし判定用: モデル自体の nsfw フラグか、プレビューに選んだ画像の nsfwLevel を見る。
+    preview_nsfw = any(_civitai_image_nsfw(img) for img in images if str(img.get("url") or "") == preview)
+    nsfw = bool(model.get("nsfw")) or preview_nsfw
     stats = model.get("stats") or {}
     creator = model.get("creator") or {}
     return {
@@ -217,6 +220,7 @@ def _civitai_card_record(model: dict, by_model: dict, by_version: dict, known_by
         "favorites": (stats.get("thumbsUpCount") if isinstance(stats, dict) else None),
         "creator_name": str(creator.get("username") or ""),
         "creator_avatar": str(creator.get("image") or ""),
+        "nsfw": nsfw,
         "uses": 0,
         "url": f"https://civitai.com/models/{model_id}?modelVersionId={version_id}",
     }
@@ -281,6 +285,53 @@ def civitai_search(query: str) -> dict:
             if record:
                 records.append(record)
     return {"models": records}
+
+
+# ライブフィード: カード登録の有無に関係なく、Civitai 本家の最新一覧をそのまま引く。
+# カタログ（登録分のみ）とは別に持ち、ソート×件数ごとに30分キャッシュする。
+_FEED_SORTS = {"newest": "Newest", "downloaded": "Most Downloaded", "rated": "Highest Rated"}
+_FEED_TTL = 1800
+_feed_cache: dict[tuple[str, int], dict] = {}
+_feed_lock = threading.Lock()
+
+
+def civitai_feed(sort: str = "newest", limit: int = 100) -> dict:
+    """Civitai の新着・人気モデル一覧（公開APIの実データ）。
+
+    取得に失敗したときは、前回分があれば stale を明示してそれを返し、
+    無ければ error を返して画面側に正直に伝える（無言で空にはしない）。
+    ローカルDL済みのモデルは _civitai_card_record 側で downloaded / local_id が付き、
+    詳細の主ボタン仕様（DL済み→「創作」）とそのまま揃う。
+    """
+    sort_key = sort if sort in _FEED_SORTS else "newest"
+    try:
+        limit = max(1, min(100, int(limit)))
+    except (TypeError, ValueError):
+        limit = 100
+    key = (sort_key, limit)
+    with _feed_lock:
+        cached = _feed_cache.get(key)
+        if cached and time.time() - cached["at"] < _FEED_TTL:
+            return {"models": cached["models"], "sort": sort_key, "stale": False, "error": ""}
+    try:
+        data = civitai_get("/models", [("limit", limit), ("sort", _FEED_SORTS[sort_key]), ("types", "Checkpoint"), ("types", "LORA")])
+    except RuntimeError as error:
+        with _feed_lock:
+            cached = _feed_cache.get(key)
+        if cached:
+            return {"models": cached["models"], "sort": sort_key, "stale": True, "error": str(error)}
+        return {"models": [], "sort": sort_key, "stale": False, "error": str(error)}
+    by_model, by_version = civitai_local_maps()
+    known_by_kind = _known_ids_by_kind()
+    records = []
+    for model in data.get("items") or []:
+        if isinstance(model, dict):
+            record = _civitai_card_record(model, by_model, by_version, known_by_kind)
+            if record:
+                records.append(record)
+    with _feed_lock:
+        _feed_cache[key] = {"at": time.time(), "models": records}
+    return {"models": records, "sort": sort_key, "stale": False, "error": ""}
 
 
 def _strip_html(text: str) -> str:

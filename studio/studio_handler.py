@@ -262,6 +262,17 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": str(error)}, status=502)
                 return
             return
+        if parsed.path == "/api/creator/civitai-feed":
+            if not self.from_studio_get():
+                self.send_json({"error": "この操作は Atelier R の画面からだけ受け付けます。"}, status=403)
+                return
+            query = urllib.parse.parse_qs(parsed.query)
+            try:
+                feed_limit = int((query.get("limit") or ["100"])[0])
+            except ValueError:
+                feed_limit = 100
+            self.send_json(studio_civitai.civitai_feed((query.get("sort") or ["newest"])[0], feed_limit))
+            return
         if parsed.path == "/api/creator/civitai-download":
             if not self.from_studio_get():
                 self.send_json({"error": "この操作は Atelier R の画面からだけ受け付けます。"}, status=403)

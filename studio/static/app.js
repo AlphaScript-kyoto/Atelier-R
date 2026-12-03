@@ -3469,8 +3469,25 @@ function setupTraining() {
   function isBlurred(work) {
     return Boolean(work && work.nsfw && blurNsfw && !revealedWorks.has(work.filename));
   }
+  /* モデルカード（Civitai 由来）も、作品と同じ作法でぼかす。クリックで一時表示。 */
+  const revealedModels = new Set();
+  function modelBlurred(item) {
+    return Boolean(item && item.nsfw && blurNsfw && !revealedModels.has(item.id));
+  }
+  function applyModelThumbBlur(thumb, item) {
+    if (!thumb || !item || !item.nsfw) return;
+    const blurred = modelBlurred(item);
+    thumb.classList.toggle("nsfw-hide", blurred);
+    const label = thumb.querySelector(".nsfw-label");
+    if (label) label.hidden = !blurred;
+  }
+  function applyAllModelThumbBlur() {
+    document.querySelectorAll(".model-card2").forEach((card) => {
+      if (card._item) applyModelThumbBlur(card.querySelector(".model-thumb"), card._item);
+    });
+  }
   function syncNsfwToggles() {
-    ["#nsfw-blur-top", "#nsfw-blur-creator"].forEach((sel) => {
+    ["#nsfw-blur-top", "#nsfw-blur-creator", "#nsfw-blur-live-top", "#nsfw-blur-live-models"].forEach((sel) => {
       const box = q(sel);
       if (box) box.checked = blurNsfw;
     });
@@ -3494,6 +3511,7 @@ function setupTraining() {
     try { localStorage.setItem("atelier.blurNsfw", on ? "1" : "0"); } catch (e) { /* 保存できなくても表示は切り替える */ }
     syncNsfwToggles();
     refreshWorkGrids();
+    applyAllModelThumbBlur();
   }
   async function renderFramePicker(work) {
     const box = q("#work-frames");
@@ -4033,6 +4051,12 @@ function setupTraining() {
     thumb.append(el("span", "kind-badge " + (kind === "loras" ? "is-lora" : "is-ckpt"), baseShort ? `${kindLabel} | ${baseShort}` : kindLabel));
     if (item.source === "civitai") thumb.append(el("span", "kind-badge is-civitai", "Civitai"));
     if (item.downloaded === false) thumb.append(el("span", "kind-badge is-nodl", "未DL"));
+    if (item.nsfw) {
+      thumb.dataset.nsfw = "1";
+      const nsfwLabel = el("span", "nsfw-label", "NSFW");
+      nsfwLabel.hidden = true;
+      thumb.append(nsfwLabel);
+    }
     const body = el("div", "model-body");
     const head = el("div", "model-head");
     head.append(el("strong", "model-name", item.name || item.id));
@@ -4068,7 +4092,16 @@ function setupTraining() {
       body.append(link);
     }
     thumb.style.cursor = "pointer";
-    thumb.addEventListener("click", () => openModel(item, kind));
+    thumb.addEventListener("click", () => {
+      // ぼかし中は、作品と同じく1回目のクリックで一時表示だけ行う。
+      if (modelBlurred(item)) {
+        revealedModels.add(item.id);
+        applyModelThumbBlur(thumb, item);
+        return;
+      }
+      openModel(item, kind);
+    });
+    applyModelThumbBlur(thumb, item);
     card.append(thumb, body);
     return card;
   }
@@ -4261,6 +4294,7 @@ function setupTraining() {
       card.append(img, el("strong", "", creator.name), el("span", "hint", creator.handle), el("span", "creator-card-bio", creator.bio), count, open);
       creatorsBox.append(card);
     }
+    loadLiveFeed();
   }
 
   /* ---- モデルビュー ---- */
@@ -4279,12 +4313,78 @@ function setupTraining() {
       ? "ComfyUI の準備ができていないため、一覧が空のことがあります。"
       : (data.civitaiBuilding && !((data.civitai || {}).loras || []).length && !((data.civitai || {}).checkpoints || []).length
         ? "Civitai のモデル情報を取得しています。少し待ってから開き直してください。" : "");
+    loadLiveFeed();
   }
   document.querySelectorAll("#models-filter .chip").forEach((button) => {
     button.addEventListener("click", () => {
       modelsFilter = button.dataset.filter;
       document.querySelectorAll("#models-filter .chip").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
       loadModels().catch((error) => { q("#models-note").textContent = error.message; });
+    });
+  });
+
+  /* ---- Civitai ライブフィード（本家の新着・人気を実データで引く） ---- */
+  let liveSort = "newest";
+  let livePromise = null;
+  let liveData = null;
+  function paintLiveFeed() {
+    if (!liveData) return;
+    const items = liveData.models || [];
+    const topGrid = q("#top-live-grid");
+    if (topGrid) {
+      topGrid.replaceChildren();
+      items.slice(0, 24).forEach((item) => topGrid.append(modelCard(item, item.kind)));
+    }
+    const modelsGrid = q("#models-live-grid");
+    if (modelsGrid) {
+      modelsGrid.replaceChildren();
+      items.forEach((item) => modelsGrid.append(modelCard(item, item.kind)));
+    }
+    const noteText = liveData.error
+      ? (items.length
+        ? `Civitai へ接続できなかったため、前回取得分を表示しています（${liveData.error}）`
+        : `Civitai へ接続できませんでした（${liveData.error}）`)
+      : (items.length
+        ? `Civitai の実データ ${items.length} 件（サーバ側30分キャッシュ）。未DLはカードから詳細を開き、「DLする」で取り込めます。`
+        : "Civitai からモデルを取得できませんでした。");
+    ["#top-live-note", "#models-live-note"].forEach((sel) => {
+      const note = q(sel);
+      if (note) note.textContent = noteText;
+    });
+  }
+  function loadLiveFeed() {
+    if (!livePromise) {
+      const sortAtCall = liveSort;
+      livePromise = api(`/api/creator/civitai-feed?sort=${encodeURIComponent(sortAtCall)}&limit=100`)
+        .then((data) => {
+          if (sortAtCall === liveSort) {
+            liveData = data;
+            paintLiveFeed();
+          }
+          return data;
+        })
+        .catch((error) => {
+          livePromise = null;
+          ["#top-live-note", "#models-live-note"].forEach((sel) => {
+            const note = q(sel);
+            if (note) note.textContent = `Civitai ライブを取得できませんでした（${error.message}）`;
+          });
+        });
+    }
+    return livePromise;
+  }
+  document.querySelectorAll(".live-sort-chip").forEach((button) => {
+    button.addEventListener("click", () => {
+      const next = button.dataset.sort || "newest";
+      if (liveSort === next) return;
+      liveSort = next;
+      document.querySelectorAll(".live-sort-chip").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.sort === liveSort)));
+      livePromise = null;
+      ["#top-live-note", "#models-live-note"].forEach((sel) => {
+        const note = q(sel);
+        if (note) note.textContent = "Civitai の最新モデルを読み込んでいます…";
+      });
+      loadLiveFeed();
     });
   });
 
@@ -4440,7 +4540,7 @@ function setupTraining() {
     }
     prompt.focus();
   });
-  ["#nsfw-blur-top", "#nsfw-blur-creator"].forEach((sel) => {
+  ["#nsfw-blur-top", "#nsfw-blur-creator", "#nsfw-blur-live-top", "#nsfw-blur-live-models"].forEach((sel) => {
     const box = q(sel);
     if (box) box.addEventListener("change", () => setBlurNsfw(box.checked));
   });

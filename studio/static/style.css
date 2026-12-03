@@ -3346,3 +3346,10 @@ body:has(#work-detail[open]) #tool-rail {
   body:has(#work-detail[open]) .page-view:not([hidden]),
   body:has(#work-detail[open]) #tool-rail { transform: none; }
 }
+
+/* ---- Civitai ライブフィード（2026-12-03） ---- */
+.live-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 30px 0 12px; }
+.live-title { font-size: 18px; font-weight: 800; color: var(--text); margin: 0; letter-spacing: .02em; }
+.live-head .chip-row { margin: 0; }
+.live-head .nsfw-toggle { margin: 0 0 0 auto; }
+.model-card2:hover .model-thumb.nsfw-hide img { transform: scale(1.12); }
