@@ -3742,6 +3742,28 @@ function setupTraining() {
     }
     return null;
   }
+  function workCheckpointName(work) {
+    const info = checkpointItems.find((item) => item.id === work.checkpoint);
+    if (info && info.name) return info.name;
+    return String(work.checkpoint || "").replace(/\.safetensors$/i, "");
+  }
+  /* 作品カードの題名: 生プロンプトではなく、本家のように「誰の・どのモデルで・いつ」の見栄えする題名を導出する。
+     プロンプト全文は従来どおり詳細側で見られる。 */
+  function workTitleOf(work, who) {
+    if (who) return `${CREATOR_SHORT[who.key] || who.name}の作品`;
+    const ckptName = workCheckpointName(work);
+    return ckptName ? `${ckptName} の作品` : "Atelier R の作品";
+  }
+  function workSubOf(work, who) {
+    const parts = [];
+    const ckptName = workCheckpointName(work);
+    if (who && ckptName) parts.push(ckptName);
+    if (work.created) {
+      const d = new Date(work.created * 1000);
+      parts.push(`${d.getMonth() + 1}月${d.getDate()}日`);
+    }
+    return parts.join(" · ");
+  }
   function workCard(work) {
     const card = el("button", "work-card");
     card.type = "button";
@@ -3757,12 +3779,13 @@ function setupTraining() {
       clip.append(el("span", "nsfw-label", "NSFW"));
     }
     wrap.append(clip);
-    const tags = (work.prompt || "").split(",").map((s) => s.trim()).filter(Boolean);
-    const titleText = tags.length ? tags.slice(0, 3).join(", ") + (tags.length > 3 ? " …" : "") : work.filename;
-    const info = el("span", "work-info");
-    const title = el("span", "work-title", titleText);
-    const byline = el("span", "work-byline");
     const who = workCreatorOf(work);
+    const info = el("span", "work-info");
+    const title = el("span", "work-title");
+    title.append(el("span", "work-title-main", workTitleOf(work, who)));
+    const subText = workSubOf(work, who);
+    if (subText) title.append(el("span", "work-title-sub", subText));
+    const byline = el("span", "work-byline");
     const author = el("span", "work-author-line");
     const dot = el("span", "work-author-dot");
     dot.style.background = who ? (CREATOR_DOT[who.key] || "#38bdf8") : "#64748b";
@@ -3944,13 +3967,38 @@ function setupTraining() {
   const BASE_SHORT = { sdxl: "XL", flux: "FLUX", flux2: "FLUX.2", sd3: "SD3", sd2: "SD2", sd15: "SD1.5" };
   /* モデルカードの色枠: 本家のように1枚ごとに色を変える。割り当ては id のハッシュで決定的にする。 */
   const MODEL_FRAME_PAIRS = [
-    ["rgba(56, 189, 248, .55)", "rgba(37, 99, 235, .55)"],
-    ["rgba(167, 139, 250, .55)", "rgba(99, 102, 241, .55)"],
-    ["rgba(52, 211, 153, .50)", "rgba(14, 165, 233, .55)"],
-    ["rgba(251, 191, 36, .50)", "rgba(249, 115, 22, .50)"],
-    ["rgba(244, 114, 182, .50)", "rgba(167, 139, 250, .55)"],
-    ["rgba(34, 211, 238, .55)", "rgba(52, 211, 153, .50)"],
+    ["rgba(56, 189, 248, .95)", "rgba(37, 99, 235, .95)"],
+    ["rgba(167, 139, 250, .95)", "rgba(99, 102, 241, .95)"],
+    ["rgba(52, 211, 153, .92)", "rgba(14, 165, 233, .95)"],
+    ["rgba(251, 191, 36, .92)", "rgba(249, 115, 22, .92)"],
+    ["rgba(244, 114, 182, .92)", "rgba(167, 139, 250, .95)"],
+    ["rgba(34, 211, 238, .95)", "rgba(52, 211, 153, .92)"],
   ];
+  /* プレビュー画像が無いモデルの全面アート: id のハッシュで決定的に
+     鮮やかなグラデーション＋模様＋大きなタイポグラフィを割り当て、本家のように全カードを全面ビジュアルにする。 */
+  const MODEL_ART_GRADIENTS = [
+    ["#0ea5e9", "#2563eb", "#7c3aed"],
+    ["#f59e0b", "#ef4444", "#db2777"],
+    ["#10b981", "#0ea5e9", "#1d4ed8"],
+    ["#8b5cf6", "#ec4899", "#f43f5e"],
+    ["#06b6d4", "#22c55e", "#65a30d"],
+    ["#f97316", "#facc15", "#dc2626"],
+    ["#38bdf8", "#818cf8", "#e879f9"],
+    ["#fb7185", "#f59e0b", "#fde047"],
+  ];
+  function modelArtFallback(item, kind) {
+    const key = String(item.id || item.name || "?");
+    const hash = [...key].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
+    const [c1, c2, c3] = MODEL_ART_GRADIENTS[hash % MODEL_ART_GRADIENTS.length];
+    const art = el("div", `model-art pat-${hash % 3}`);
+    art.style.background = `linear-gradient(155deg, ${c1} 0%, ${c2} 54%, ${c3} 100%)`;
+    const label = String(item.name || item.id || "?").replace(/[_-]+/g, " ").trim() || "?";
+    const word = label.split(" ")[0].slice(0, 14);
+    art.append(el("span", "model-art-word", word));
+    const sub = label !== word ? label : `${kind === "loras" ? "LoRA" : "Checkpoint"} · ${baseLabel(baseOf(item))}`;
+    art.append(el("span", "model-art-sub", sub.slice(0, 30)));
+    return art;
+  }
   function modelAuthor(item, kind) {
     if (kind === "loras") {
       const lower = String(item.id || "").toLowerCase();
@@ -3975,7 +4023,7 @@ function setupTraining() {
       img.src = cardPreview;
       thumb.append(img);
     } else {
-      thumb.append(el("span", "tile-fallback", (item.name || "?").slice(0, 2)));
+      thumb.append(modelArtFallback(item, kind));
     }
     const kindLabel = kind === "loras" ? "LoRA" : "Checkpoint";
     const baseShort = BASE_SHORT[baseOf(item)] || "";
@@ -4149,7 +4197,7 @@ function setupTraining() {
     topLoaded = true;
     const worksBox = q("#top-works");
     try {
-      const data = await api("/api/creator/works?limit=18");
+      const data = await api("/api/creator/works?limit=60");
       topWorksCache = data.works || [];
       paintTopWorks();
       q("#top-works-note").textContent = data.building && !(data.works || []).length
@@ -4376,6 +4424,17 @@ function setupTraining() {
       topFeedMode = button.dataset.feed || "recommend";
       document.querySelectorAll(".feed-tab").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
       paintTopWorks();
+    });
+  });
+  /* トップのコンテンツタブ（本家の文法）: 主役セクションを切り替える。既定はモデルグリッド。 */
+  document.querySelectorAll(".top-tab").forEach((button) => {
+    button.addEventListener("click", () => {
+      const key = button.dataset.ttab || "models";
+      document.querySelectorAll(".top-tab").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+      ["models", "works", "apps", "creators"].forEach((name) => {
+        const sec = q(`#top-sec-${name}`);
+        if (sec) sec.hidden = name !== key;
+      });
     });
   });
   q("#top-prompt-bar").addEventListener("submit", (event) => {

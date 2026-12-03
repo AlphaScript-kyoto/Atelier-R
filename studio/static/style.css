@@ -3158,3 +3158,191 @@ input:not([type="checkbox"]):not([type="radio"]):focus {
   .top-prompt-bar { left: 50%; width: calc(100vw - 24px); bottom: 12px; }
   .models-row .model-card2 { flex-basis: 180px; }
 }
+
+/* ============================================================
+   100%模倣 (2026-12-03): SeaArt 本家との残差分を詰める
+   配色は持ち主決定どおり濃紺＋青系＋金アクセントを維持する。
+   ============================================================ */
+
+/* ---- 差分1: モデルカードのタイトルは1行省略（本家準拠） ---- */
+.model-head .model-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: normal;
+}
+
+/* ---- 差分3: モデルカードのグラデーション枠を本家並みに鮮やか＋発光 ---- */
+.model-card2 {
+  border: 2px solid transparent;
+  box-shadow:
+    0 0 22px -4px var(--mc1, rgba(56, 189, 248, .8)),
+    0 14px 30px rgba(1, 4, 12, .5);
+}
+.model-card2:hover {
+  box-shadow:
+    0 0 34px -2px var(--mc1, rgba(56, 189, 248, .95)),
+    0 18px 38px rgba(1, 4, 12, .58);
+}
+
+/* ---- 差分2: プレビュー無しモデルの全面アート（グラデーション＋模様＋タイポグラフィ） ---- */
+.model-art {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 18px 14px;
+  overflow: hidden;
+  text-align: center;
+}
+.model-art::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.model-art.pat-0::before {
+  background-image: radial-gradient(rgba(255, 255, 255, .30) 1.6px, transparent 1.8px);
+  background-size: 18px 18px;
+}
+.model-art.pat-1::before {
+  background-image: repeating-linear-gradient(45deg, rgba(255, 255, 255, .13) 0 10px, transparent 10px 22px);
+}
+.model-art.pat-2::before {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, .16) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, .16) 1px, transparent 1px);
+  background-size: 26px 26px;
+}
+.model-art::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 46%;
+  background: linear-gradient(180deg, transparent, rgba(3, 8, 24, .42));
+  pointer-events: none;
+}
+.model-art-word {
+  position: relative;
+  z-index: 1;
+  font-size: 30px;
+  font-weight: 900;
+  letter-spacing: .02em;
+  line-height: 1.15;
+  color: #ffffff;
+  text-shadow: 0 3px 14px rgba(0, 0, 0, .45);
+  max-width: 100%;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.model-art-sub {
+  position: relative;
+  z-index: 1;
+  font-size: 12px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, .88);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, .4);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- 差分4: トップのコンテンツタブ＋大型モデルグリッドを主役に ---- */
+.top-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 22px 0 18px;
+  border-bottom: 1px solid rgba(110, 150, 235, .18);
+  overflow-x: auto;
+}
+.top-tab {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 800;
+  padding: 10px 16px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px;
+  transition: color .15s ease, border-color .15s ease;
+}
+.top-tab:hover { color: #ffffff; }
+.top-tab[aria-pressed="true"] {
+  color: #ffffff;
+  border-bottom-color: #e7c66a;
+}
+.top-sec .view-h { margin-top: 26px; }
+.top-models-grid {
+  grid-template-columns: repeat(auto-fill, minmax(224px, 1fr));
+  gap: 14px;
+}
+.top-models-grid .models-more {
+  min-height: 320px;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 15px;
+}
+
+/* ---- 差分5: 作品カードの題名（導出タイトル＋サブ行） ---- */
+.work-title { display: block; }
+.work-title-main {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  color: #eef4ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.work-title-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- 差分6: 作品詳細を右端フルハイトの押し出し式ドロワーへ ---- */
+#work-detail[open] {
+  padding: 0;
+  justify-items: end;
+}
+#work-detail::backdrop { background: rgba(2, 6, 18, .52); }
+#work-detail .work-layout {
+  width: min(1280px, 100vw);
+  height: 100dvh;
+  border-radius: 0;
+  animation: drawer-push-in .32s cubic-bezier(.2, .8, .25, 1);
+}
+@keyframes drawer-push-in {
+  from { transform: translateX(140px); opacity: .3; }
+  to { transform: none; opacity: 1; }
+}
+.page-view, #tool-rail { transition: transform .32s cubic-bezier(.2, .8, .25, 1); }
+body:has(#work-detail[open]) .page-view:not([hidden]),
+body:has(#work-detail[open]) #tool-rail {
+  transform: translateX(-150px);
+}
+
+@media (max-width: 800px) {
+  .top-tab { font-size: 14px; padding: 8px 10px 10px; }
+  .top-models-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .top-models-grid .models-more { min-height: 220px; }
+  .model-art-word { font-size: 21px; }
+  body:has(#work-detail[open]) .page-view:not([hidden]),
+  body:has(#work-detail[open]) #tool-rail { transform: none; }
+}

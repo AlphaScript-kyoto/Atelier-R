@@ -120,6 +120,31 @@ def civitai_local_maps() -> tuple[dict, dict]:
     return by_model, by_version
 
 
+_VIDEO_SUFFIXES = (".mp4", ".webm", ".mov", ".m4v")
+
+
+def _first_image_url(images: list) -> str:
+    """プレビュー用に、動画でない最初のサンプル画像URLを返す。
+
+    Civitai のサンプル先頭が動画（mp4 等）のモデルがあり、<img> では描画できず
+    カードが真っ黒になるため、静止画を優先して選ぶ。静止画が無ければ先頭に寄せる。
+    """
+    fallback = ""
+    for img in images:
+        if not isinstance(img, dict):
+            continue
+        url = str(img.get("url") or "")
+        if not url:
+            continue
+        if not fallback:
+            fallback = url
+        path = url.split("?")[0].lower()
+        if str(img.get("type") or "").lower() == "video" or path.endswith(_VIDEO_SUFFIXES):
+            continue
+        return url
+    return fallback
+
+
 def _civitai_card_record(model: dict, by_model: dict, by_version: dict) -> dict | None:
     kind = civitai_kind_of(str(model.get("type") or ""))
     if not kind:
@@ -147,7 +172,7 @@ def _civitai_card_record(model: dict, by_model: dict, by_version: dict) -> dict 
     # （バージョン単位の厳密な対応は詳細画面側で持つ）。
     downloaded = bool(local_name)
     images = [img for img in (chosen.get("images") or []) if isinstance(img, dict)]
-    preview = str(images[0].get("url") or "") if images else ""
+    preview = _first_image_url(images)
     stats = model.get("stats") or {}
     creator = model.get("creator") or {}
     return {
@@ -465,7 +490,7 @@ def _civitai_download_worker(job_id: str, model_id: str, version_id: str) -> Non
         images = [img for img in (version.get("images") or []) if isinstance(img, dict) and img.get("url")]
         if images:
             try:
-                preview_url = str(images[0]["url"])
+                preview_url = _first_image_url(images)
                 if _is_civitai_host(preview_url):
                     img_request = urllib.request.Request(preview_url, headers={"User-Agent": "AtelierR/1.0 (local studio)"})
                     with urllib.request.urlopen(img_request, timeout=30) as response:
