@@ -3953,9 +3953,12 @@ function setupTraining() {
           const grouped = { checkpoints: [], loras: [] };
           (civ.models || []).forEach((item) => { if (grouped[item.kind]) grouped[item.kind].push(item); });
           const localCivitaiIds = new Set([...(data.checkpoints || []), ...(data.loras || [])].map((item) => item.civitai_model_id).filter(Boolean));
+          // ローカル（実ファイル）の一覧に無いカタログ項目は、定義により未DL。
+          // カード側の「未DL」バッジが常に実態と合うよう、ここで downloaded を正す。
+          const asUndownloaded = (item) => ({ ...item, downloaded: false });
           data.civitai = {
-            checkpoints: grouped.checkpoints.filter((item) => !localCivitaiIds.has(item.civitai_model_id)),
-            loras: grouped.loras.filter((item) => !localCivitaiIds.has(item.civitai_model_id)),
+            checkpoints: grouped.checkpoints.filter((item) => !localCivitaiIds.has(item.civitai_model_id)).map(asUndownloaded),
+            loras: grouped.loras.filter((item) => !localCivitaiIds.has(item.civitai_model_id)).map(asUndownloaded),
           };
           data.civitaiBuilding = Boolean(civ.building);
           return data;
@@ -4226,28 +4229,18 @@ function setupTraining() {
       if (data.civitaiBuilding) modelsPromise = null;
       const row = q("#top-models");
       row.replaceChildren();
+      // 本家どおり、DL済み・未DLを同じグリッドに混ぜる（Checkpoint → LoRA の並びは維持）。
       [...(data.checkpoints || []).slice(0, 6).map((item) => modelCard(item, "checkpoints")),
-       ...(data.loras || []).slice(0, 10).map((item) => modelCard(item, "loras"))].forEach((card) => row.append(card));
+       ...((data.civitai || {}).checkpoints || []).slice(0, 4).map((item) => modelCard(item, "checkpoints")),
+       ...(data.loras || []).slice(0, 10).map((item) => modelCard(item, "loras")),
+       ...((data.civitai || {}).loras || []).slice(0, 8).map((item) => modelCard(item, "loras"))].forEach((card) => row.append(card));
       const more = el("button", "app-tile models-more", "すべて見る");
       more.type = "button";
       more.addEventListener("click", () => setView("models"));
       row.append(more);
-      const civRow = q("#top-civitai");
-      civRow.replaceChildren();
-      const civCards = [...((data.civitai || {}).checkpoints || []).slice(0, 4).map((item) => modelCard(item, "checkpoints")),
-       ...((data.civitai || {}).loras || []).slice(0, 8).map((item) => modelCard(item, "loras"))];
-      civCards.forEach((card) => civRow.append(card));
-      if (civCards.length) {
-        const civMore = el("button", "app-tile models-more", "すべて見る");
-        civMore.type = "button";
-        civMore.addEventListener("click", () => setView("models"));
-        civRow.append(civMore);
-      }
-      q("#top-civitai-note").textContent = civCards.length
-        ? ""
-        : (data.civitaiBuilding
-          ? "Civitai のモデル情報を取得しています。少し待ってから開き直してください。"
-          : "Civitai のモデルは、まだ表示できるものがありません。");
+      q("#top-models-note").textContent = data.civitaiBuilding
+        ? "Civitai のモデル情報を取得しています。少し待ってから開き直してください。"
+        : "";
     } catch (error) {
       q("#top-models").textContent = error.message;
     }
@@ -4279,10 +4272,9 @@ function setupTraining() {
     const grid = q("#models-grid");
     grid.replaceChildren();
     const show = (items, kind) => items.forEach((item) => grid.append(modelCard(item, kind)));
-    if (modelsFilter === "all" || modelsFilter === "checkpoints") show(data.checkpoints || [], "checkpoints");
-    if (modelsFilter === "all" || modelsFilter === "loras") show(data.loras || [], "loras");
-    if (modelsFilter === "all" || modelsFilter === "checkpoints") show((data.civitai || {}).checkpoints || [], "checkpoints");
-    if (modelsFilter === "all" || modelsFilter === "loras") show((data.civitai || {}).loras || [], "loras");
+    // 種類ごとに、DL済み（ローカル）と未DL（Civitai）を同じグリッドへ続けて混ぜる。
+    if (modelsFilter === "all" || modelsFilter === "checkpoints") { show(data.checkpoints || [], "checkpoints"); show((data.civitai || {}).checkpoints || [], "checkpoints"); }
+    if (modelsFilter === "all" || modelsFilter === "loras") { show(data.loras || [], "loras"); show((data.civitai || {}).loras || [], "loras"); }
     q("#models-note").textContent = !data.ready
       ? "ComfyUI の準備ができていないため、一覧が空のことがあります。"
       : (data.civitaiBuilding && !((data.civitai || {}).loras || []).length && !((data.civitai || {}).checkpoints || []).length

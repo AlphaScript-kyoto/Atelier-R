@@ -120,6 +120,30 @@ def civitai_local_maps() -> tuple[dict, dict]:
     return by_model, by_version
 
 
+def _known_ids_by_kind() -> dict[str, set[str]]:
+    """種類ごとの実ファイル名一覧。取得に失敗した種類は空集合にする。"""
+    known: dict[str, set[str]] = {}
+    for kind in ("checkpoints", "loras"):
+        try:
+            known[kind] = studio_models.known_model_ids(kind)
+        except Exception:
+            known[kind] = set()
+    return known
+
+
+def _file_backed(kind: str, local_name: str, known_by_kind: dict[str, set[str]]) -> bool:
+    """カード登録名が実ファイルとして存在するか。
+
+    カードだけ登録されて実ファイルが無いモデルは「DL済み」とみなさない
+    （カード登録＝DL済み扱いでは、未DLモデルの詳細が「創作」ボタンになってしまうため）。
+    実ファイルの一覧が取れないときは、従来どおりカード登録を正とする。
+    """
+    if not local_name:
+        return False
+    known = known_by_kind.get(kind) or set()
+    return not known or local_name in known
+
+
 _VIDEO_SUFFIXES = (".mp4", ".webm", ".mov", ".m4v")
 
 
@@ -145,7 +169,7 @@ def _first_image_url(images: list) -> str:
     return fallback
 
 
-def _civitai_card_record(model: dict, by_model: dict, by_version: dict) -> dict | None:
+def _civitai_card_record(model: dict, by_model: dict, by_version: dict, known_by_kind: dict[str, set[str]] | None = None) -> dict | None:
     kind = civitai_kind_of(str(model.get("type") or ""))
     if not kind:
         return None
@@ -168,9 +192,9 @@ def _civitai_card_record(model: dict, by_model: dict, by_version: dict) -> dict 
     if chosen is None:
         chosen = versions[0]
     version_id = str(chosen.get("id") or "")
-    # カードはモデル単位の代表表示。ローカルに同モデルのファイルがあれば DL済みとする
+    # カードはモデル単位の代表表示。ローカルに同モデルの実ファイルがあれば DL済みとする
     # （バージョン単位の厳密な対応は詳細画面側で持つ）。
-    downloaded = bool(local_name)
+    downloaded = _file_backed(kind, local_name, known_by_kind) if known_by_kind is not None else bool(local_name)
     images = [img for img in (chosen.get("images") or []) if isinstance(img, dict)]
     preview = _first_image_url(images)
     stats = model.get("stats") or {}
@@ -201,6 +225,7 @@ def _civitai_card_record(model: dict, by_model: dict, by_version: dict) -> dict 
 def _scan_civitai_catalog(stamp: tuple) -> None:
     try:
         by_model, by_version = civitai_local_maps()
+        known_by_kind = _known_ids_by_kind()
         records: list[dict] = []
         seen: set[str] = set()
         for model_id in sorted(by_model, key=lambda value: int(value) if value.isdigit() else 0):
@@ -211,7 +236,7 @@ def _scan_civitai_catalog(stamp: tuple) -> None:
                 model = civitai_get(f"/models/{model_id}")
             except RuntimeError:
                 continue
-            record = _civitai_card_record(model, by_model, by_version)
+            record = _civitai_card_record(model, by_model, by_version, known_by_kind)
             if record:
                 records.append(record)
         with _civitai_lock:
@@ -248,10 +273,11 @@ def civitai_search(query: str) -> dict:
         return {"models": []}
     data = civitai_get("/models", [("query", query), ("limit", 20), ("types", "Checkpoint"), ("types", "LORA"), ("sort", "Most Downloaded")])
     by_model, by_version = civitai_local_maps()
+    known_by_kind = _known_ids_by_kind()
     records = []
     for model in data.get("items") or []:
         if isinstance(model, dict):
-            record = _civitai_card_record(model, by_model, by_version)
+            record = _civitai_card_record(model, by_model, by_version, known_by_kind)
             if record:
                 records.append(record)
     return {"models": records}
@@ -287,6 +313,7 @@ def civitai_model_detail(model_id: str) -> dict | None:
     if not kind:
         return None
     by_model, by_version = civitai_local_maps()
+    known_by_kind = _known_ids_by_kind()
     stats = model.get("stats") or {}
     creator = model.get("creator") or {}
     raw_versions = [v for v in (model.get("modelVersions") or []) if isinstance(v, dict)]
@@ -298,6 +325,9 @@ def civitai_model_detail(model_id: str) -> dict | None:
             # バージョン id の対応が取れないカードは、先頭バージョンに寄せて表示する。
             if by_model.get(model_id) and not any(key[0] == model_id for key in by_version):
                 local_id = by_model.get(model_id, "")
+        if local_id and not _file_backed(kind, local_id, known_by_kind):
+            # カードだけあって実ファイルが無いバージョンは未DLとして扱う。
+            local_id = ""
         images = []
         for image in (version.get("images") or [])[:12]:
             if not isinstance(image, dict):
