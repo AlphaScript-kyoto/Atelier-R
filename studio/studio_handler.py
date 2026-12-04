@@ -745,7 +745,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         color_grade = body.get("color_grade")
         if isinstance(color_grade, str):
             color_grade = color_grade.strip().lower()
-        if color_grade != "v4":
+        if color_grade not in ("v4", "v5"):
             color_grade = None
         want_refine = bool(face_refine) and spec is not None
         # 顔リファイン／色グレーディングは、エージェント経路と画面経路で共通に受ける。

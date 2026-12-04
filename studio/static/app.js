@@ -12,10 +12,10 @@ const negativeBox = document.querySelector("#negative");
 const DEFAULT_NEGATIVE = "worst quality, low quality, bad anatomy, bad hands, missing fingers, extra digits, text, watermark, blurry, empty eyes, dull eyes, flat color";
 negativeBox.value = DEFAULT_NEGATIVE;
 const faceRefineToggle = document.querySelector("#face-refine");
-const colorGradeToggle = document.querySelector("#color-grade-v4");
-// 高級設定のスイッチは前回の状態を覚える（顔リファインは既定ON、色グレーディング V4 は既定OFF）。
+const colorGradeToggle = document.querySelector("#color-grade-v5");
+// 高級設定のスイッチは前回の状態を覚える（顔リファインは既定ON、色グレーディング V5 は既定OFF）。
 let faceRefineOn = (() => { try { return localStorage.getItem("atelier.faceRefine") !== "0"; } catch (e) { return true; } })();
-let colorGradeOn = (() => { try { return localStorage.getItem("atelier.colorGradeV4") === "1"; } catch (e) { return false; } })();
+let colorGradeOn = (() => { try { return localStorage.getItem("atelier.colorGradeV5") === "1"; } catch (e) { return false; } })();
 if (faceRefineToggle) {
   faceRefineToggle.checked = faceRefineOn;
   faceRefineToggle.addEventListener("change", () => {
@@ -27,7 +27,7 @@ if (colorGradeToggle) {
   colorGradeToggle.checked = colorGradeOn;
   colorGradeToggle.addEventListener("change", () => {
     colorGradeOn = colorGradeToggle.checked;
-    try { localStorage.setItem("atelier.colorGradeV4", colorGradeOn ? "1" : "0"); } catch (e) { /* 保存できなくても切り替えは効く */ }
+    try { localStorage.setItem("atelier.colorGradeV5", colorGradeOn ? "1" : "0"); } catch (e) { /* 保存できなくても切り替えは効く */ }
   });
 }
 /* 最後に使ったモデル＋LoRAセット（強さ込み）を localStorage に残し、
@@ -1750,7 +1750,7 @@ form.addEventListener("submit", async (event) => {
     ...(settings.base === "sdxl" ? { steps: settings.steps } : {}),
     // 高級設定の後処理（サーバー側で create のときだけ効く）。
     ...(faceRefineOn ? { face_refine: true } : {}),
-    ...(colorGradeOn ? { color_grade: "v4" } : {}),
+    ...(colorGradeOn ? { color_grade: "v5" } : {}),
   }, settings);
   if (!started) return;
   saveLastUsedSet(settings);

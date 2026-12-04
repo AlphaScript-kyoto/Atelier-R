@@ -27,7 +27,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import studio_generate
-from studio_core import CLIENT_ID, COLOR_GRADE_V4_ANCHORS, COLOR_GRADE_V4_FEATHER, COLOR_GRADE_V4_HUE_HIGH, COLOR_GRADE_V4_HUE_LOW, COLOR_GRADE_V4_OTHER_SCALE, FACE_DETECT_MODEL_PATH, FACE_DETECT_THRESHOLD, FACE_REFINE_DENOISE, FACE_REFINE_EYE_SUFFIX, FACE_REFINE_TARGET_SIDE, OUTPUT_DIR, _face_session_lock, _refine_jobs, _refine_lock, comfy_json
+from studio_core import CLIENT_ID, COLOR_GRADE_V4_ANCHORS, COLOR_GRADE_V4_FEATHER, COLOR_GRADE_V4_HUE_HIGH, COLOR_GRADE_V4_HUE_LOW, COLOR_GRADE_V4_OTHER_SCALE, COLOR_GRADE_V5_ANCHORS, FACE_DETECT_MODEL_PATH, FACE_DETECT_THRESHOLD, FACE_REFINE_DENOISE, FACE_REFINE_EYE_SUFFIX, FACE_REFINE_TARGET_SIDE, OUTPUT_DIR, _face_session_lock, _refine_jobs, _refine_lock, comfy_json
 
 # 顔検出セッションのキャッシュ（このモジュール内でのみ使う。分割前は同一ファイル内の変数だった）。
 _face_session = None
@@ -234,7 +234,9 @@ def refine_image_faces(path: Path, spec: dict) -> bool:
 
 def apply_color_grade(path: Path, grade: str) -> bool:
     """生成済み画像に色グレーディングをかける。彩度だけを操作し、色相・明度には触らない。"""
-    if grade != "v4":
+    grade_anchors = {"v4": COLOR_GRADE_V4_ANCHORS, "v5": COLOR_GRADE_V5_ANCHORS}
+    anchors = grade_anchors.get(grade)
+    if anchors is None:
         return False
     import numpy as np
     from PIL import Image
@@ -245,8 +247,8 @@ def apply_color_grade(path: Path, grade: str) -> bool:
     hsv = np.asarray(image.convert("RGB").convert("HSV")).astype(np.float32)
     hue_deg = hsv[..., 0] * (360.0 / 255.0)
     sat = hsv[..., 1]
-    anchor_in = np.array([point[0] for point in COLOR_GRADE_V4_ANCHORS], dtype=np.float32)
-    anchor_out = np.array([point[1] for point in COLOR_GRADE_V4_ANCHORS], dtype=np.float32)
+    anchor_in = np.array([point[0] for point in anchors], dtype=np.float32)
+    anchor_out = np.array([point[1] for point in anchors], dtype=np.float32)
     curved = np.interp(sat, anchor_in, anchor_out)
     scaled = sat * COLOR_GRADE_V4_OTHER_SCALE
     low = COLOR_GRADE_V4_HUE_LOW
