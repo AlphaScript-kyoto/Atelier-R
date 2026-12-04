@@ -233,6 +233,12 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return
             self.send_json(studio_creator.work_frames_state())
             return
+        if parsed.path == "/api/creator/deco":
+            if not self.from_studio_get():
+                self.send_json({"error": "この操作は Atelier R の画面からだけ受け付けます。"}, status=403)
+                return
+            self.send_json(studio_creator.deco_state())
+            return
         if parsed.path == "/api/creator/civitai":
             if not self.from_studio_get():
                 self.send_json({"error": "この操作は Atelier R の画面からだけ受け付けます。"}, status=403)
@@ -444,6 +450,48 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return
             except OSError:
                 self.send_json({"error": "フレームを保存できませんでした。"}, status=500)
+                return
+            self.send_json(saved)
+            return
+        if path == "/api/creator/deco-gacha":
+            body = self.read_json_object()
+            if body is None:
+                return
+            try:
+                saved = studio_creator.deco_gacha(str(body.get("box") or ""))
+            except ValueError as error:
+                self.send_json({"error": str(error)}, status=400)
+                return
+            except OSError:
+                self.send_json({"error": "保存できませんでした。"}, status=500)
+                return
+            self.send_json(saved)
+            return
+        if path == "/api/creator/deco-buy":
+            body = self.read_json_object()
+            if body is None:
+                return
+            try:
+                saved = studio_creator.deco_buy(str(body.get("frame") or ""))
+            except ValueError as error:
+                self.send_json({"error": str(error)}, status=400)
+                return
+            except OSError:
+                self.send_json({"error": "保存できませんでした。"}, status=500)
+                return
+            self.send_json(saved)
+            return
+        if path == "/api/creator/deco-exchange":
+            body = self.read_json_object()
+            if body is None:
+                return
+            try:
+                saved = studio_creator.deco_exchange(str(body.get("frame") or ""))
+            except ValueError as error:
+                self.send_json({"error": str(error)}, status=400)
+                return
+            except OSError:
+                self.send_json({"error": "保存できませんでした。"}, status=500)
                 return
             self.send_json(saved)
             return

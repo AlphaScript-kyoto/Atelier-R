@@ -591,6 +591,54 @@ WORK_FRAMES = [
     {"id": "frost", "name": "フロストエッジ", "rank": "A", "desc": "氷の縁が静かに瞬く"},
     {"id": "neon", "name": "ネオンパルス", "rank": "B", "desc": "青いネオンの鼓動"},
     {"id": "abyss", "name": "ディープアビス", "rank": "B", "desc": "深海の紺に、ゆるいきらめき"},
+    {"id": "royalcrimson", "name": "ロイヤルクリムゾン", "rank": "S", "desc": "深紅と金の、王家の輝き"},
+    {"id": "prismprism", "name": "プリズムプリズム", "rank": "S", "desc": "虹色が回り続ける万華鏡"},
+    {"id": "sakurastorm", "name": "桜嵐", "rank": "S", "desc": "桜の花びらが舞い流れる"},
+    {"id": "emeraldthrone", "name": "エメラルドスローン", "rank": "S", "desc": "翡翠と金の玉座"},
+    {"id": "sunsetwave", "name": "サンセットウェーブ", "rank": "A", "desc": "夕焼けの波が光る"},
+    {"id": "violette", "name": "ヴィオレット", "rank": "A", "desc": "菫色の静かな流れ"},
+    {"id": "mintbreeze", "name": "ミントブリーズ", "rank": "A", "desc": "薄荷の風が抜ける"},
+    {"id": "rubylight", "name": "ルビーライト", "rank": "A", "desc": "ルビーの鼓動"},
+    {"id": "sapphire", "name": "サファイアリング", "rank": "A", "desc": "サファイアの鼓動"},
+    {"id": "topaz", "name": "トパーズグロー", "rank": "A", "desc": "琥珀の光が流れる"},
+    {"id": "peony", "name": "牡丹", "rank": "A", "desc": "牡丹の花びらの色"},
+    {"id": "lagoon", "name": "ラグーン", "rank": "A", "desc": "浅瀬の水色が光る"},
+    {"id": "amethyst", "name": "アメジスト", "rank": "A", "desc": "紫水晶の回転"},
+    {"id": "pearl", "name": "パールドロップ", "rank": "A", "desc": "真珠の柔らかい艶"},
+    {"id": "skyblue", "name": "スカイブルー", "rank": "B", "desc": "空色の鼓動"},
+    {"id": "peach", "name": "ピーチ", "rank": "B", "desc": "桃色の流れ"},
+    {"id": "lemon", "name": "レモン", "rank": "B", "desc": "檸檬色の鼓動"},
+    {"id": "lavender", "name": "ラベンダー", "rank": "B", "desc": "ラベンダーの流れ"},
+    {"id": "forest", "name": "フォレスト", "rank": "B", "desc": "深い森の緑"},
+    {"id": "coral", "name": "コーラル", "rank": "B", "desc": "珊瑚の光が流れる"},
+    {"id": "indigo", "name": "インディゴ", "rank": "B", "desc": "藍の鼓動"},
+    {"id": "rose", "name": "ローズ", "rank": "B", "desc": "薔薇色の鼓動"},
+    {"id": "bronze", "name": "ブロンズ", "rank": "B", "desc": "青銅の重み"},
+    {"id": "silver", "name": "シルバーライン", "rank": "B", "desc": "銀の光が流れる"},
+    {"id": "navy", "name": "ネイビーベース", "rank": "B", "desc": "深い紺の土台"},
+    {"id": "olive", "name": "オリーブ", "rank": "B", "desc": "オリーブの葉の色"},
+    {"id": "lilac", "name": "ライラック", "rank": "B", "desc": "ライラックの流れ"},
+    {"id": "charcoal", "name": "チャコール", "rank": "B", "desc": "炭色の静けさ"},
+    {"id": "akane", "name": "あかね", "rank": "C", "desc": "茜色"},
+    {"id": "aoi", "name": "あおい", "rank": "C", "desc": "葵色"},
+    {"id": "midori", "name": "みどり", "rank": "C", "desc": "緑の色"},
+    {"id": "fuji", "name": "ふじ", "rank": "C", "desc": "藤色"},
+    {"id": "yamabuki", "name": "やまぶき", "rank": "C", "desc": "山吹色"},
+    {"id": "suzuri", "name": "すずり", "rank": "C", "desc": "硯の墨色"},
+    {"id": "kinari", "name": "きなり", "rank": "C", "desc": "生成り色"},
+    {"id": "asagi", "name": "あさぎ", "rank": "C", "desc": "浅葱色"},
+    {"id": "koke", "name": "こけ", "rank": "C", "desc": "苔色"},
+    {"id": "beni", "name": "べに", "rank": "C", "desc": "紅の色"},
+    {"id": "ai", "name": "あい", "rank": "C", "desc": "藍の色"},
+    {"id": "moegi", "name": "もえぎ", "rank": "C", "desc": "萌葱色"},
+    {"id": "sakura", "name": "さくら", "rank": "C", "desc": "桜色"},
+    {"id": "sora", "name": "そら", "rank": "C", "desc": "空の色"},
+    {"id": "yuki", "name": "ゆき", "rank": "C", "desc": "雪の色"},
+    {"id": "hoshi", "name": "ほし", "rank": "C", "desc": "星の瞬き"},
+    {"id": "nami", "name": "なみ", "rank": "C", "desc": "波の色"},
+    {"id": "kaze", "name": "かぜ", "rank": "C", "desc": "風の色"},
+    {"id": "hana", "name": "はな", "rank": "C", "desc": "花の色"},
+    {"id": "tsuki", "name": "つき", "rank": "C", "desc": "月の色"},
 ]
 WORK_FRAME_IDS = {item["id"] for item in WORK_FRAMES}
 FRAMES_PATH = Path(__file__).resolve().parent / "work_frames.json"
@@ -609,7 +657,7 @@ def read_work_frames() -> dict:
 
 
 def work_frames_state() -> dict:
-    return {"frames": WORK_FRAMES, "applied": read_work_frames()["applied"]}
+    return {"frames": WORK_FRAMES, "applied": read_work_frames()["applied"], "owned": read_deco_state()["owned"]}
 
 
 def set_work_frame(filename: str, frame_id: str) -> dict:
@@ -628,3 +676,146 @@ def set_work_frame(filename: str, frame_id: str) -> dict:
             state["applied"].pop(filename, None)
         write_json_atomic(FRAMES_PATH, state)
     return work_frames_state()
+
+
+# ---- デコショップ: 作品フレームの経済圏（クレジット／ガチャ／かけら） ----
+# クレジットは「初期 3000 + 作品総数 x 10 - 消費分」で導出する（残高そのものは保存しない）。
+from datetime import datetime as _deco_dt, timedelta as _deco_td, timezone as _deco_tz
+
+_DECO_JST = _deco_tz(_deco_td(hours=9))
+DECO_PATH = Path(__file__).resolve().parent / "deco_state.json"
+DECO_BASE_CREDITS = 3000
+DECO_CREDIT_PER_WORK = 10
+DECO_FRAME_PRICES = {"S": 12000, "A": 6000, "B": 3000, "C": 1200}
+DECO_DUP_SHARDS = {"S": 60, "A": 35, "B": 18, "C": 8}
+DECO_EXCHANGE_SHARDS = 50
+DECO_INITIAL_OWNED = ["aurora", "goldcrest", "shine", "frost", "neon", "abyss"]
+DECO_BOXES = [
+    {"id": "daily", "name": "デイリーボックス", "price": 0, "desc": "1日1回だけ、無料で引けます。", "probs": {"S": 2, "A": 10, "B": 30, "C": 55, "shards": 3}},
+    {"id": "normal", "name": "ノーマルボックス", "price": 199, "desc": "まずはここから。", "probs": {"S": 1, "A": 8, "B": 25, "C": 62, "shards": 4}},
+    {"id": "premium", "name": "プレミアムボックス", "price": 399, "desc": "B以上が出やすくなります。", "probs": {"S": 3, "A": 15, "B": 35, "C": 45, "shards": 2}},
+    {"id": "rare", "name": "レアボックス", "price": 699, "desc": "A以上が狙えます。", "probs": {"S": 5, "A": 24, "B": 40, "C": 30, "shards": 1}},
+    {"id": "excellent", "name": "エクセレントボックス", "price": 999, "desc": "Sの確率が上がります。", "probs": {"S": 10, "A": 37, "B": 38, "C": 15, "shards": 0}},
+    {"id": "unlimited", "name": "無制限ボックス", "price": 1299, "desc": "B以上確定。Sもよく出ます。", "probs": {"S": 25, "A": 45, "B": 30, "C": 0, "shards": 0}},
+]
+_deco_lock = threading.Lock()
+
+
+def _deco_today() -> str:
+    return _deco_dt.now(_DECO_JST).strftime("%Y-%m-%d")
+
+
+def read_deco_state() -> dict:
+    try:
+        data = json.loads(DECO_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    owned = data.get("owned") if isinstance(data.get("owned"), list) else []
+    owned = [str(x) for x in owned if str(x) in WORK_FRAME_IDS]
+    for fid in DECO_INITIAL_OWNED:
+        if fid not in owned:
+            owned.append(fid)
+    return {
+        "spent": int(data.get("spent") or 0),
+        "shards": int(data.get("shards") or 0),
+        "owned": owned,
+        "last_daily": str(data.get("last_daily") or ""),
+        "pulls": int(data.get("pulls") or 0),
+    }
+
+
+def deco_credits(state: dict) -> int:
+    entries, _building = works_index()
+    return DECO_BASE_CREDITS + DECO_CREDIT_PER_WORK * len(entries) - int(state.get("spent") or 0)
+
+
+def deco_state() -> dict:
+    state = read_deco_state()
+    owned = set(state["owned"])
+    return {
+        "frames": [
+            {**item, "price": DECO_FRAME_PRICES[item["rank"]], "owned": item["id"] in owned}
+            for item in WORK_FRAMES
+        ],
+        "credits": deco_credits(state),
+        "shards": int(state["shards"]),
+        "exchange_shards": DECO_EXCHANGE_SHARDS,
+        "boxes": [
+            {**box, "available": box["id"] != "daily" or state["last_daily"] != _deco_today()}
+            for box in DECO_BOXES
+        ],
+        "applied": read_work_frames()["applied"],
+        "pulls": int(state["pulls"]),
+    }
+
+
+def deco_gacha(box_id: str) -> dict:
+    box = next((b for b in DECO_BOXES if b["id"] == box_id), None)
+    if box is None:
+        raise ValueError("ボックスを確認してください。")
+    with _deco_lock:
+        state = read_deco_state()
+        if box["id"] == "daily" and state["last_daily"] == _deco_today():
+            raise ValueError("デイリーボックスは1日1回までです。")
+        price = int(box["price"])
+        if deco_credits(state) < price:
+            raise ValueError("クレジットが足りません。")
+        probs = box["probs"]
+        keys = [k for k, w in probs.items() if w > 0]
+        rank = random.choices(keys, weights=[probs[k] for k in keys], k=1)[0]
+        state["spent"] = int(state["spent"]) + price
+        state["pulls"] = int(state["pulls"]) + 1
+        if box["id"] == "daily":
+            state["last_daily"] = _deco_today()
+        if rank == "shards":
+            gain = random.randint(10, 30)
+            state["shards"] = int(state["shards"]) + gain
+            result = {"kind": "shards", "shards": gain}
+        else:
+            frame = random.choice([f for f in WORK_FRAMES if f["rank"] == rank])
+            if frame["id"] in state["owned"]:
+                gain = DECO_DUP_SHARDS[rank]
+                state["shards"] = int(state["shards"]) + gain
+                result = {"kind": "duplicate", "frame": frame, "shards": gain}
+            else:
+                state["owned"].append(frame["id"])
+                result = {"kind": "frame", "frame": frame, "shards": 0}
+        write_json_atomic(DECO_PATH, state)
+    out = deco_state()
+    out["result"] = result
+    return out
+
+
+def deco_buy(frame_id: str) -> dict:
+    frame = next((f for f in WORK_FRAMES if f["id"] == frame_id), None)
+    if frame is None:
+        raise ValueError("フレームを確認してください。")
+    with _deco_lock:
+        state = read_deco_state()
+        if frame_id in state["owned"]:
+            raise ValueError("すでに持っているフレームです。")
+        price = DECO_FRAME_PRICES[frame["rank"]]
+        if deco_credits(state) < price:
+            raise ValueError("クレジットが足りません。")
+        state["spent"] = int(state["spent"]) + price
+        state["owned"].append(frame_id)
+        write_json_atomic(DECO_PATH, state)
+    return deco_state()
+
+
+def deco_exchange(frame_id: str) -> dict:
+    frame = next((f for f in WORK_FRAMES if f["id"] == frame_id), None)
+    if frame is None:
+        raise ValueError("フレームを確認してください。")
+    with _deco_lock:
+        state = read_deco_state()
+        if frame_id in state["owned"]:
+            raise ValueError("すでに持っているフレームです。")
+        if int(state["shards"]) < DECO_EXCHANGE_SHARDS:
+            raise ValueError("かけらが足りません。")
+        state["shards"] = int(state["shards"]) - DECO_EXCHANGE_SHARDS
+        state["owned"].append(frame_id)
+        write_json_atomic(DECO_PATH, state)
+    return deco_state()

@@ -1695,6 +1695,75 @@ function setMode(next) {
 modeImageButton.addEventListener("click", () => setMode("image"));
 modeVideoButton.addEventListener("click", () => setMode("video"));
 
+/* ---- 2人モード（Saya Couple）: 画面トグルと入力 ---- */
+const coupleOnToggle = document.querySelector("#couple-on");
+const coupleBody = document.querySelector("#couple-body");
+const coupleSplitInput = document.querySelector("#couple-split");
+const coupleSplitValue = document.querySelector("#couple-split-value");
+let coupleOn = false;
+coupleOnToggle.addEventListener("change", () => {
+  coupleOn = coupleOnToggle.checked;
+  coupleBody.hidden = !coupleOn;
+});
+coupleSplitInput.addEventListener("input", () => { coupleSplitValue.textContent = coupleSplitInput.value; });
+function coupleProblem() {
+  if (!coupleOn) return "";
+  if (currentCheckpointBase() !== "sdxl") return "2人モードはSDXLの基礎モデル専用です。";
+  if (!promptBox.value.trim()) return "2人モードでは「描きたい内容」（共通の場面）も書いてください。";
+  if (!document.querySelector("#prompt-p1").value.trim() || !document.querySelector("#prompt-p2").value.trim()) {
+    return "2人モードでは、キャラ1とキャラ2の欄を両方書いてください。";
+  }
+  return "";
+}
+
+function buildImageJob(seed) {
+  const settings = currentSettings(seed);
+  if (coupleOn) {
+    settings.kindLabel = "2人モード";
+    return {
+      settings,
+      payload: {
+        mode: "couple",
+        checkpoint: settings.checkpoint,
+        loras: settings.loras.map((item) => ({ id: item.id, strength: item.strength })),
+        prompt: settings.prompt,
+        negative: settings.negative,
+        ratio: settings.ratio === "note" ? "custom" : settings.ratio,
+        width: settings.width,
+        height: settings.height,
+        count: settings.count,
+        seed,
+        steps: settings.steps,
+        prompt_p1: document.querySelector("#prompt-p1").value.trim(),
+        prompt_p2: document.querySelector("#prompt-p2").value.trim(),
+        prompt_action: document.querySelector("#prompt-action").value.trim(),
+        split: Number(coupleSplitInput.value),
+        swap: document.querySelector("#couple-swap").checked,
+      },
+    };
+  }
+  settings.kindLabel = "テキストから画像";
+  const payload = {
+    mode: "create",
+    checkpoint: settings.checkpoint,
+    loras: settings.loras.map((item) => ({ id: item.id, strength: item.strength })),
+    prompt: settings.prompt,
+    negative: settings.negative,
+    ratio: settings.ratio === "note" ? "custom" : settings.ratio,
+    width: settings.width,
+    height: settings.height,
+    count: settings.count,
+    seed,
+    ...(settings.base === "flux" ? { guidance: settings.guidance } : {}),
+    // SDXL だけ steps を送る（FLUX 側の steps 解釈とぶつからないようにする）。
+    ...(settings.base === "sdxl" ? { steps: settings.steps } : {}),
+    // 高級設定の後処理（サーバー側で create のときだけ効く）。
+    ...(faceRefineOn ? { face_refine: true } : {}),
+    ...(colorGradeOn ? { color_grade: "v5" } : {}),
+  };
+  return { payload, settings };
+}
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const seed = reuseSeed;
@@ -1732,30 +1801,163 @@ form.addEventListener("submit", async (event) => {
     paintTriggers();
     return;
   }
-  const settings = currentSettings(seed);
-  settings.kindLabel = "テキストから画像";
-  const started = startJob({
-    mode: "create",
-    checkpoint: settings.checkpoint,
-    loras: settings.loras.map((item) => ({ id: item.id, strength: item.strength })),
-    prompt: settings.prompt,
-    negative: settings.negative,
-    ratio: settings.ratio === "note" ? "custom" : settings.ratio,
-    width: settings.width,
-    height: settings.height,
-    count: settings.count,
-    seed,
-    ...(settings.base === "flux" ? { guidance: settings.guidance } : {}),
-    // SDXL だけ steps を送る（FLUX 側の steps 解釈とぶつからないようにする）。
-    ...(settings.base === "sdxl" ? { steps: settings.steps } : {}),
-    // 高級設定の後処理（サーバー側で create のときだけ効く）。
-    ...(faceRefineOn ? { face_refine: true } : {}),
-    ...(colorGradeOn ? { color_grade: "v5" } : {}),
-  }, settings);
+  const problem = coupleProblem();
+  if (problem) {
+    statusLine.classList.add("error");
+    statusLine.textContent = problem;
+    return;
+  }
+  const job = buildImageJob(seed);
+  const started = startJob(job.payload, job.settings);
   if (!started) return;
-  saveLastUsedSet(settings);
+  saveLastUsedSet(job.settings);
   promptBox.value = "";
   paintTriggers();
+});
+
+/* ---- 一括生成（x1ポップアップ）: 同じ設定でシードを変えて複数ジョブを入れる ---- */
+const bulkDialog = document.querySelector("#bulk-dialog");
+const bulkCountInput = document.querySelector("#bulk-count");
+const bulkRange = document.querySelector("#bulk-range");
+const bulkNote = document.querySelector("#bulk-note");
+function bulkValue() {
+  const n = Math.floor(Number(bulkCountInput.value) || 1);
+  return Math.min(10, Math.max(1, n));
+}
+function bulkSync() {
+  const n = bulkValue();
+  bulkCountInput.value = String(n);
+  bulkRange.value = String(n);
+  bulkNote.textContent = `${n} 件のジョブ（各1枚）を待ちに入れます。待ちの上限は10件です。`;
+}
+bulkCountInput.addEventListener("input", bulkSync);
+bulkRange.addEventListener("input", () => { bulkCountInput.value = bulkRange.value; bulkSync(); });
+document.querySelector("#bulk-minus").addEventListener("click", () => { bulkCountInput.value = String(bulkValue() - 1); bulkSync(); });
+document.querySelector("#bulk-plus").addEventListener("click", () => { bulkCountInput.value = String(bulkValue() + 1); bulkSync(); });
+document.querySelector("#bulk-open").addEventListener("click", () => { bulkSync(); bulkDialog.showModal(); });
+document.querySelector("#bulk-close").addEventListener("click", () => bulkDialog.close());
+document.querySelector("#bulk-cancel").addEventListener("click", () => bulkDialog.close());
+document.querySelector("#bulk-run").addEventListener("click", () => {
+  const n = bulkValue();
+  bulkDialog.close();
+  const problem = coupleProblem();
+  if (problem) {
+    statusLine.classList.add("error");
+    statusLine.textContent = problem;
+    return;
+  }
+  let started = 0;
+  let lastSettings = null;
+  for (let i = 0; i < n; i += 1) {
+    const job = buildImageJob(null);
+    job.payload.count = 1;
+    job.settings.count = 1;
+    if (!startJob(job.payload, job.settings)) break;
+    started += 1;
+    lastSettings = job.settings;
+  }
+  if (started > 0) {
+    saveLastUsedSet(lastSettings);
+    promptBox.value = "";
+    paintTriggers();
+    statusLine.classList.remove("error");
+    statusLine.textContent = `一括で ${started} 件を待ちに入れました。絵は 1 件ずつ描きます。`;
+  }
+});
+
+/* ---- メモ: 設定一式の保存と呼び出し（localStorage） ---- */
+const MEMO_KEY = "atelier.memos";
+const memoDialog = document.querySelector("#memo-dialog");
+const memoListBox = document.querySelector("#memo-list");
+const memoEmpty = document.querySelector("#memo-empty");
+const memoNameInput = document.querySelector("#memo-name");
+function loadMemos() {
+  try {
+    const value = JSON.parse(localStorage.getItem(MEMO_KEY) || "[]");
+    return Array.isArray(value) ? value : [];
+  } catch (error) {
+    return [];
+  }
+}
+function storeMemos(list) {
+  try { localStorage.setItem(MEMO_KEY, JSON.stringify(list)); } catch (error) { /* 保存できなくても操作は続ける */ }
+}
+function memoSnapshot() {
+  const s = currentSettings(null);
+  return {
+    checkpoint: s.checkpoint,
+    checkpointName: s.checkpointName,
+    loras: s.loras,
+    prompt: s.prompt,
+    negative: s.negative,
+    ratio: s.ratio,
+    width: s.width,
+    height: s.height,
+    count: s.count,
+    steps: s.steps,
+    seed: null,
+    guidance: s.guidance,
+    faceRefine: faceRefineOn,
+    colorGrade: colorGradeOn,
+  };
+}
+function renderMemos() {
+  const memos = loadMemos();
+  memoListBox.textContent = "";
+  memoEmpty.hidden = memos.length > 0;
+  memos.forEach((memo, index) => {
+    const row = document.createElement("div");
+    row.className = "memo-row";
+    const main = document.createElement("div");
+    main.className = "memo-main";
+    const title = document.createElement("strong");
+    title.textContent = memo.name;
+    const sub = document.createElement("span");
+    sub.textContent = `${memo.settings.checkpointName || memo.settings.checkpoint || ""} / ${memo.settings.width}×${memo.settings.height} / ${memo.settings.steps}ステップ`;
+    main.append(title, sub);
+    const apply = document.createElement("button");
+    apply.type = "button";
+    apply.textContent = "読み込む";
+    apply.addEventListener("click", () => {
+      applySettings(memo.settings);
+      if (typeof memo.settings.faceRefine === "boolean") {
+        faceRefineOn = memo.settings.faceRefine;
+        faceRefineToggle.checked = faceRefineOn;
+        try { localStorage.setItem("atelier.faceRefine", faceRefineOn ? "1" : "0"); } catch (error) { /* 保存できなくても切り替えは効く */ }
+      }
+      if (typeof memo.settings.colorGrade === "boolean") {
+        colorGradeOn = memo.settings.colorGrade;
+        colorGradeToggle.checked = colorGradeOn;
+        try { localStorage.setItem("atelier.colorGradeV5", colorGradeOn ? "1" : "0"); } catch (error) { /* 保存できなくても切り替えは効く */ }
+      }
+      memoDialog.close();
+      statusLine.classList.remove("error");
+      statusLine.textContent = `メモ「${memo.name}」を読み込みました。`;
+    });
+    const del = document.createElement("button");
+    del.type = "button";
+    del.textContent = "削除";
+    del.addEventListener("click", () => {
+      const list = loadMemos();
+      list.splice(index, 1);
+      storeMemos(list);
+      renderMemos();
+    });
+    row.append(main, apply, del);
+    memoListBox.append(row);
+  });
+}
+document.querySelector("#memo-open").addEventListener("click", () => { renderMemos(); memoDialog.showModal(); });
+document.querySelector("#memo-close").addEventListener("click", () => memoDialog.close());
+document.querySelector("#memo-save").addEventListener("click", () => {
+  const memos = loadMemos();
+  const name = memoNameInput.value.trim() || new Date().toLocaleString("ja-JP");
+  memos.unshift({ name, settings: memoSnapshot() });
+  storeMemos(memos.slice(0, 50));
+  memoNameInput.value = "";
+  renderMemos();
+  statusLine.classList.remove("error");
+  statusLine.textContent = `メモ「${name}」を保存しました。`;
 });
 
 function ensurePoller() {
@@ -3660,6 +3862,7 @@ function setupTraining() {
   let currentWork = null;
   let framesDefs = [];
   let framesApplied = {};
+  let framesOwned = [];
   let framesPromise = null;
   let blurNsfw = (() => { try { return localStorage.getItem("atelier.blurNsfw") !== "0"; } catch (e) { return true; } })();
   const revealedWorks = new Set();
@@ -3703,13 +3906,14 @@ function setupTraining() {
   }
 
   /* ---- ビュー切替 ---- */
-  const VIEWS = ["top", "create", "lora", "models", "creator"];
+  const VIEWS = ["top", "create", "lora", "models", "creator", "deco"];
   function setView(name) {
     if (!VIEWS.includes(name)) name = "top";
     document.body.dataset.view = name;
     q("#view-top").hidden = name !== "top";
     q("#view-models").hidden = name !== "models";
     q("#view-creator").hidden = name !== "creator";
+    q("#view-deco").hidden = name !== "deco";
     document.querySelectorAll("[data-nav]").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.dataset.nav === name));
     });
@@ -3725,7 +3929,8 @@ function setupTraining() {
     if (name === "create") loadHistoryFeed();
     if (name === "models") loadModels().catch((error) => { q("#models-note").textContent = error.message; });
     if (name === "creator") loadCreator().catch((error) => { q("#creator-works-note").textContent = error.message; });
-    const sel = name === "top" ? "#view-top" : name === "models" ? "#view-models" : name === "creator" ? "#view-creator" : "";
+    if (name === "deco") loadDeco().catch((error) => { q("#deco-note").textContent = error.message; });
+    const sel = name === "top" ? "#view-top" : name === "models" ? "#view-models" : name === "creator" ? "#view-creator" : name === "deco" ? "#view-deco" : "";
     if (sel) q(sel).scrollTop = 0;
   }
   document.querySelectorAll("[data-nav]").forEach((button) => {
@@ -3755,6 +3960,7 @@ function setupTraining() {
       framesPromise = api("/api/creator/frames").then((data) => {
         framesDefs = data.frames || [];
         framesApplied = data.applied || {};
+        framesOwned = data.owned || [];
         return data;
       }).catch((error) => {
         framesPromise = null;
@@ -3892,7 +4098,113 @@ function setupTraining() {
       return btn;
     };
     box.append(mk("", "なし"));
-    framesDefs.forEach((def) => box.append(mk(def.id, `${def.name}（${def.rank}）`)));
+    framesDefs.filter((def) => framesOwned.includes(def.id)).forEach((def) => box.append(mk(def.id, `${def.name}（${def.rank}）`)));
+  }
+
+  /* ---- デコショップ: フレームの経済圏（クレジット／ガチャ／かけら） ---- */
+  let decoData = null;
+  async function loadDeco() {
+    decoData = await api("/api/creator/deco");
+    renderDeco();
+  }
+  function syncOwnedFromDeco() {
+    if (!decoData) return;
+    framesOwned = decoData.frames.filter((frame) => frame.owned).map((frame) => frame.id);
+  }
+  function showDecoResult(result) {
+    const box = q("#deco-result");
+    if (!box || !result) return;
+    if (result.kind === "frame") {
+      box.textContent = `「${result.frame.name}」（${result.frame.rank}）を手に入れました！`;
+    } else if (result.kind === "duplicate") {
+      box.textContent = `「${result.frame.name}」は所持済みだったので、かけら${result.shards}個に変わりました。`;
+    } else {
+      box.textContent = `かけら${result.shards}個を手に入れました。`;
+    }
+    box.hidden = false;
+  }
+  function renderDeco() {
+    if (!decoData) return;
+    syncOwnedFromDeco();
+    q("#deco-credits").textContent = fmt(decoData.credits);
+    q("#deco-shards").textContent = fmt(decoData.shards);
+    const boxWrap = q("#deco-boxes");
+    boxWrap.replaceChildren();
+    decoData.boxes.forEach((box) => {
+      const card = el("div", "deco-card");
+      card.append(el("strong", "deco-card-name", box.name));
+      card.append(el("span", "deco-card-desc", box.desc));
+      const probs = Object.entries(box.probs).filter(([, w]) => w > 0)
+        .map(([k, w]) => `${k === "shards" ? "かけら" : k} ${w}%`).join(" / ");
+      card.append(el("span", "deco-card-probs", probs));
+      const btn = el("button", "deco-btn");
+      btn.type = "button";
+      btn.textContent = box.price === 0 ? "無料で引く" : `${fmt(box.price)} クレジットで引く`;
+      btn.disabled = !box.available || decoData.credits < box.price;
+      if (!box.available) btn.textContent = "本日は引き終わりました";
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          const data = await apiPost("/api/creator/deco-gacha", { box: box.id });
+          decoData = data;
+          renderDeco();
+          showDecoResult(data.result);
+        } catch (error) {
+          q("#deco-note").textContent = error.message;
+          btn.disabled = false;
+        }
+      });
+      card.append(btn);
+      boxWrap.append(card);
+    });
+    const grid = q("#deco-frames");
+    grid.replaceChildren();
+    decoData.frames.forEach((frame) => {
+      const card = el("div", "deco-card");
+      const sw = el("span", `frame-swatch wf wf-${frame.id}`);
+      sw.append(el("span", "frame-swatch-inner"));
+      card.append(sw);
+      card.append(el("strong", "deco-card-name", `${frame.name}（${frame.rank}）`));
+      card.append(el("span", "deco-card-desc", frame.desc));
+      if (frame.owned) {
+        card.append(el("span", "deco-owned", "所持済み"));
+      } else {
+        const row = el("div", "deco-card-row");
+        const buy = el("button", "deco-btn");
+        buy.type = "button";
+        buy.textContent = `${fmt(frame.price)} クレジット`;
+        buy.disabled = decoData.credits < frame.price;
+        buy.addEventListener("click", async () => {
+          buy.disabled = true;
+          try {
+            decoData = await apiPost("/api/creator/deco-buy", { frame: frame.id });
+            renderDeco();
+            q("#deco-note").textContent = `「${frame.name}」を購入しました。`;
+          } catch (error) {
+            q("#deco-note").textContent = error.message;
+            buy.disabled = false;
+          }
+        });
+        const ex = el("button", "deco-btn sub");
+        ex.type = "button";
+        ex.textContent = `かけら${decoData.exchange_shards}個と交換`;
+        ex.disabled = decoData.shards < decoData.exchange_shards;
+        ex.addEventListener("click", async () => {
+          ex.disabled = true;
+          try {
+            decoData = await apiPost("/api/creator/deco-exchange", { frame: frame.id });
+            renderDeco();
+            q("#deco-note").textContent = `「${frame.name}」をかけらと交換しました。`;
+          } catch (error) {
+            q("#deco-note").textContent = error.message;
+            ex.disabled = false;
+          }
+        });
+        row.append(buy, ex);
+        card.append(row);
+      }
+      grid.append(card);
+    });
   }
 
   /* ---- Civitai モデル詳細 ---- */

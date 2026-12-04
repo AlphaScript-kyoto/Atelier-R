@@ -30,6 +30,10 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 12a5 5 0 1 0-5-5 5 5 0 0 0 5 5zm0 2.5c-4.4 0-8 2.2-8 5v1h16v-1c0-2.8-3.6-5-8-5z"/></svg>
       <span>クリエイター</span>
     </button>
+    <button id="nav-deco" type="button" class="rail-btn" data-nav="deco" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 2h16a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 2v16h16V4H4zm3 3h10v10H7z"/></svg>
+      <span>デコ</span>
+    </button>
   </nav>
   <button id="sheet-scrim" type="button" aria-label="入力を閉じる"></button>
   <form id="composer">
@@ -98,6 +102,22 @@
     <section data-img-section>
       <label class="label" for="count">一度に作る枚数</label>
       <input id="count" class="count-input" type="number" min="1" max="99" step="1" value="1" inputmode="numeric">
+    </section>
+
+    <section id="couple-settings" data-img-section>
+      <label class="pp-toggle"><input type="checkbox" id="couple-on"> 2人モード（左右に分けて描く）</label>
+      <div id="couple-body" hidden>
+        <label class="label" for="prompt-p1">キャラ1（左）</label>
+        <textarea id="prompt-p1" rows="3" placeholder="例: 1girl, wavy long golden blonde hair, emerald eyes, red dress"></textarea>
+        <label class="label" for="prompt-p2">キャラ2（右）</label>
+        <textarea id="prompt-p2" rows="3" placeholder="例: 1girl, long black hair, glasses, blue dress"></textarea>
+        <label class="label" for="prompt-action">共通の動き・場面（任意）</label>
+        <textarea id="prompt-action" rows="2" placeholder="例: holding hands, looking at each other, smiling"></textarea>
+        <label class="label" for="couple-split">分割位置（左の幅）: <span id="couple-split-value">50</span>%</label>
+        <input id="couple-split" type="range" min="10" max="90" step="1" value="50">
+        <label class="pp-toggle"><input type="checkbox" id="couple-swap"> 左右を入れ替える</label>
+        <p class="hint">SDXLの基礎モデル専用です。「描きたい内容」の欄は2人に共通する場面として使います。選んだLoRAは2人共通で効きます。</p>
+      </div>
     </section>
 
     <section id="video-settings" hidden>
@@ -171,6 +191,8 @@
     </div>
     <div class="actions">
       <button id="random-prompt" type="button">ランダム</button>
+      <button id="memo-open" type="button" data-img-section>メモ</button>
+      <button id="bulk-open" type="button" data-img-section>一括 x1</button>
       <button id="generate" type="submit">生成する</button>
     </div>
   </div>
@@ -866,6 +888,56 @@
       <div id="creator-models" class="models-grid" hidden></div>
       <p class="hint">いいね・お気に入り・閲覧数などの数字は、疑似SeaArtの演出表示です（作品数・使用回数は実数）。</p>
     </div>
+  </section>
+  <dialog id="bulk-dialog" class="mini-dialog">
+    <div class="mini-dialog-head">
+      <strong>一括生成</strong>
+      <button id="bulk-close" type="button" aria-label="閉じる">×</button>
+    </div>
+    <div class="chip-row" role="group" aria-label="一括生成の種類">
+      <button type="button" class="chip" aria-pressed="true">スタンダード</button>
+    </div>
+    <p class="hint">いまの設定のまま、シードを変えて複数のジョブを待ちに入れます（最大10件）。</p>
+    <div class="bulk-stepper">
+      <button id="bulk-minus" type="button" aria-label="減らす">−</button>
+      <input id="bulk-count" type="number" min="1" max="10" step="1" value="3" inputmode="numeric">
+      <button id="bulk-plus" type="button" aria-label="増やす">＋</button>
+    </div>
+    <input id="bulk-range" type="range" min="1" max="10" step="1" value="3">
+    <p id="bulk-note" class="hint"></p>
+    <div class="mini-dialog-actions">
+      <button id="bulk-cancel" type="button">キャンセル</button>
+      <button id="bulk-run" type="button" class="primary">一括生成する</button>
+    </div>
+  </dialog>
+  <dialog id="memo-dialog" class="mini-dialog">
+    <div class="mini-dialog-head">
+      <strong>メモ（設定の保存）</strong>
+      <button id="memo-close" type="button" aria-label="閉じる">×</button>
+    </div>
+    <p class="hint">いまの設定一式（モデル・LoRA・サイズ・ステップ・文章など）を名前を付けて保存し、いつでも呼び出せます。</p>
+    <div class="memo-save-row">
+      <input id="memo-name" type="text" maxlength="40" placeholder="メモの名前">
+      <button id="memo-save" type="button" class="primary">いまの設定を保存</button>
+    </div>
+    <div id="memo-list" class="memo-list"></div>
+    <p id="memo-empty" class="hint">まだメモがありません。</p>
+  </dialog>
+  <section id="view-deco" class="page-view" hidden>
+    <div class="deco-head">
+      <h2>デコショップ</h2>
+      <p class="hint">作品フレームのお店です。クレジットは作品を生成すると貯まります（初期3,000＋1作品10クレジット）。ガチャで所持済みのフレームが出たら「かけら」に変わり、かけら50個で好きなフレームと交換できます。フレームの付け替えは、作品の詳細画面から行います。</p>
+      <div class="deco-balance">
+        <span class="deco-bal">クレジット <strong id="deco-credits">—</strong></span>
+        <span class="deco-bal">かけら <strong id="deco-shards">—</strong></span>
+        <span id="deco-note" class="hint"></span>
+      </div>
+      <div id="deco-result" class="deco-result" hidden></div>
+    </div>
+    <h3 class="deco-h">ラッキーボックス</h3>
+    <div id="deco-boxes" class="deco-grid"></div>
+    <h3 class="deco-h">作品フレーム（全54種）</h3>
+    <div id="deco-frames" class="deco-grid"></div>
   </section>
   <dialog id="work-detail">
     <button id="work-scrim" type="button" aria-label="閉じる"></button>
