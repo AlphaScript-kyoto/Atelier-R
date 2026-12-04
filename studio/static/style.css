@@ -4877,3 +4877,32 @@ dialog[open].mini-dialog {
   background: var(--panel, #0a0b10);
   overflow-y: auto;
 }
+
+/* ---- Civitaiモデル詳細: 中央寄せ＋スクリム＋閉じる/DL常時表示 (2026-12-05) ---- */
+/* スクリム: #work-scrim と同じ全画面ボタンにして、背景クリックで閉じられるようにする（JS側ハンドラは既存）。
+   あわせて grid の行流から外れるため、パネルの中央寄せも素直に効くようになる */
+#model-scrim { position: fixed; inset: 0; border: 0; padding: 0; background: transparent; cursor: pointer; }
+/* 中央寄せ: .work-layout の justify-self:end（作品詳細の右ドロワー用）をモデル詳細では打ち消す。
+   右から滑り込む drawer-in も中央パネルには合わないので、フェードに差し替える */
+#model-detail .work-layout { justify-self: center; animation: model-detail-in .22s ease-out; }
+@keyframes model-detail-in { from { opacity: .3; } to { opacity: 1; } }
+/* 閉じるボタン: スクロールしても右上に残るよう sticky で固定（見た目は #work-close に合わせる） */
+#model-close {
+  position: sticky;
+  top: 10px;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-left: auto;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--card);
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+/* DLボタン: 一番下までスクロールしなくても押せるよう sticky で下端に固定 */
+#model-main-btn { position: sticky; bottom: 10px; z-index: 6; box-shadow: 0 10px 26px rgba(0, 0, 0, .5); }
